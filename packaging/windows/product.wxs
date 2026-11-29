@@ -1,0 +1,71 @@
+﻿<?xml version="1.0" encoding="UTF-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="*"
+           Name="HashiMemo"
+           Language="1033"
+           Version="$(var.Version)"
+           Manufacturer="weslinsx"
+           UpgradeCode="BB3AEFD2-532B-4E5E-9FA9-87FE26A14E12">
+    <Package InstallerVersion="500"
+             Compressed="yes"
+             InstallScope="perUser"
+             Platform="x64"
+             Description="HashiMemo - notas em Markdown" />
+    <MajorUpgrade DowngradeErrorMessage="Uma versao mais nova do HashiMemo ja esta instalada." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="AppIcon" SourceFile="..\..\assets\icon.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="LocalAppDataFolder">
+        <Directory Id="ProgramsFolder" Name="Programs">
+          <Directory Id="INSTALLFOLDER" Name="HashiMemo" />
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramMenuFolder">
+        <Directory Id="AppMenuFolder" Name="HashiMemo" />
+      </Directory>
+    </Directory>
+
+    <DirectoryRef Id="INSTALLFOLDER">
+      <Component Id="AppExe" Guid="4C57AF95-20D3-41F1-AF19-FDDD08AB2DA4">
+        <File Id="AppExe" Source="$(var.SourceRoot)\hashimemo-app.exe" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\HashiMemo" Name="app" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="CliExe" Guid="37C42900-6FF0-4D5C-8491-20BF731A02E8">
+        <File Id="CliExe" Source="$(var.SourceRoot)\hashimemo.exe" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\HashiMemo" Name="cli" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="LicenseFile" Guid="80FF51EF-0723-4CD0-B736-2CAADFFB958F">
+        <File Id="LicenseFile" Source="..\..\LICENSE" KeyPath="no" />
+        <RegistryValue Root="HKCU" Key="Software\HashiMemo" Name="license" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="Cleanup" Guid="88C0CE76-7B4B-40B3-92FC-2A4F02A88589">
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" Directory="INSTALLFOLDER" />
+        <RegistryValue Root="HKCU" Key="Software\HashiMemo" Name="cleanup" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <DirectoryRef Id="AppMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="7956312E-5D35-4F99-A36D-83560C64D813">
+        <Shortcut Id="StartMenu"
+                  Name="HashiMemo"
+                  Target="[INSTALLFOLDER]hashimemo-app.exe"
+                  WorkingDirectory="INSTALLFOLDER" />
+        <RemoveFolder Id="RemoveAppMenuFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\HashiMemo" Name="installed" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </DirectoryRef>
+
+    <Feature Id="Main" Title="HashiMemo" Level="1">
+      <ComponentRef Id="AppExe" />
+      <ComponentRef Id="CliExe" />
+      <ComponentRef Id="LicenseFile" />
+      <ComponentRef Id="Cleanup" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Product>
+</Wix>
+

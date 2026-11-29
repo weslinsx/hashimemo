@@ -1,0 +1,45 @@
+# Maintainer: weslinsx
+pkgname=hashimemo
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Notas em Markdown com editor por blocos, grupos, lembretes e CLI"
+arch=('x86_64')
+url="https://github.com/weslinsx/hashimemo"
+license=('GPL-3.0-only')
+depends=(
+  glibc
+  gcc-libs
+  libxkbcommon
+  wayland
+  libx11
+  libxi
+  libxcursor
+  libxrandr
+  libxinerama
+  mesa
+  libglvnd
+  dbus
+  gtk3
+  libappindicator-gtk3
+  xcb-util
+  xcb-util-wm
+  fontconfig
+  freetype2
+)
+source=("HashiMemo-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$srcdir"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo build --release --locked --bins
+}
+
+package() {
+  cd "$srcdir"
+  install -Dm755 target/release/hashimemo-app "$pkgdir/usr/bin/hashimemo-app"
+  install -Dm755 target/release/hashimemo "$pkgdir/usr/bin/hashimemo"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 assets/app-256.png "$pkgdir/usr/share/pixmaps/hashimemo.png"
+  install -Dm644 packaging/linux/hashimemo.desktop "$pkgdir/usr/share/applications/hashimemo.desktop"
+}

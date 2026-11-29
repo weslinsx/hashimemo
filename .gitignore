@@ -1,0 +1,5 @@
+/target
+/release
+/tools
+*.log
+.DS_Store
