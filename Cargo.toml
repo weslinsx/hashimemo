@@ -49,7 +49,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [build-dependencies]
-tauri-winres = "0.3"
+winres = "0.1"
 
 [profile.release]
 lto = "thin"
