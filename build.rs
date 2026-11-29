@@ -1,8 +1,8 @@
-fn main() {
+﻿fn main() {
     println!("cargo:rerun-if-changed=assets/icon.ico");
     #[cfg(windows)]
     {
-        let mut res = winres::WindowsResource::new();
+        let mut res = winresource::WindowsResource::new();
         let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
             .join("icon.ico");

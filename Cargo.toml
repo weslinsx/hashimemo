@@ -1,8 +1,8 @@
-[package]
+﻿[package]
 name = "hashimemo"
 version = "0.1.0"
 edition = "2024"
-description = "HashiMemo — notas em Markdown, em Rust com egui"
+description = "HashiMemo â€” notas em Markdown, em Rust com egui"
 license = "GPL-3.0"
 
 [[bin]]
@@ -49,7 +49,7 @@ windows = { version = "0.62", features = [
 ] }
 
 [build-dependencies]
-winres = "0.1"
+winresource = "0.1"
 
 [profile.release]
 lto = "thin"
