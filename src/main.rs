@@ -186,6 +186,7 @@ struct App {
     bubble_menu: bool,
     bubble_menu_left: bool,
     bubble_menu_rect: Option<egui::Rect>,
+    bubble_menu_origin: Option<egui::Pos2>,
     bubble_menu_at: Instant,
     start_bubble: bool,
     closing: Option<Instant>,
@@ -393,6 +394,7 @@ impl App {
             bubble_menu: false,
             bubble_menu_left: false,
             bubble_menu_rect: None,
+            bubble_menu_origin: None,
             bubble_menu_at: Instant::now(),
             start_bubble,
             closing: None,
@@ -3589,38 +3591,50 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
             .show(root, |ui| {
-                let rect = ui.max_rect();
-                let unit = 1.0_f32;
-                let response =
-                    ui.interact(rect, egui::Id::new("bubble"), egui::Sense::click_and_drag());
                 let ppp = ctx.pixels_per_point();
                 let size_px = (BUBBLE_SIZE as f32 * ppp).round() as i32;
                 self.bubble_px = size_px;
+                // no Linux a bolha vive numa superfície de tela cheia fixa em
+                // (0,0): o retângulo é o da bolha e o ponteiro já é absoluto
+                let absolute = cfg!(not(windows));
+                let rect = if absolute {
+                    egui::Rect::from_min_size(
+                        egui::pos2(
+                            self.bubble_pos.x / ppp,
+                            self.bubble_pos.y / ppp,
+                        ),
+                        egui::vec2(size_px as f32 / ppp, size_px as f32 / ppp),
+                    )
+                } else {
+                    ui.max_rect()
+                };
+                let unit = 1.0_f32;
+                let response =
+                    ui.interact(rect, egui::Id::new("bubble"), egui::Sense::click_and_drag());
                 let now = Instant::now();
-                let pointer = response
-                    .interact_pointer_pos()
-                    .map(|point| self.bubble_pos + point.to_vec2() * ppp);
+                let pointer = response.interact_pointer_pos().map(|point| {
+                    if absolute {
+                        egui::pos2(point.x * ppp, point.y * ppp)
+                    } else {
+                        self.bubble_pos + point.to_vec2() * ppp
+                    }
+                });
                 let locked = self.settings.bubble_locked;
 
                 let inside = ui
                     .input(|input| input.pointer.hover_pos())
                     .map(|pos| (pos - rect.center()).length() <= 40.0)
                     .unwrap_or(false);
-                // arrastar depende da posição global do ponteiro, que o Wayland
-                // não dá ao cliente; no Linux a bolha fica no lugar salvo
                 if response.drag_started() && !locked && !self.bubble_menu && inside {
-                    #[cfg(windows)]
-                    {
-                        platform::capture_pointer(true);
-                        if let Some(point) = pointer {
-                            self.bubble_drag = Some(point - self.bubble_pos);
-                            self.bubble_samples.clear();
-                            self.bubble_samples.push((now, self.bubble_pos));
-                            self.bubble_fly = false;
-                            self.bubble_magnet = None;
-                            self.bubble_land = None;
-                            self.bubble_wake = None;
-                        }
+                    platform::capture_pointer(true);
+                    if let Some(point) = pointer {
+                        self.bubble_drag = Some(point - self.bubble_pos);
+                        self.bubble_samples.clear();
+                        self.bubble_samples.push((now, self.bubble_pos));
+                        self.bubble_fly = false;
+                        self.bubble_magnet = None;
+                        self.bubble_land = None;
+                        self.bubble_wake = None;
                     }
                 }
 
@@ -3704,7 +3718,18 @@ impl App {
                         } else {
                             0
                         };
-                    let x = raw_x.clamp(left, (left + width - menu_w).max(left));
+                    // no Linux a bolha continua visível: o menu abre ao lado dela
+                    let x = if cfg!(not(windows)) {
+                        let gap = (8.0 * ppp) as i32;
+                        let bubble_x = self.bubble_pos.x.round() as i32;
+                        if self.bubble_menu_left {
+                            (bubble_x - menu_w - gap).max(left)
+                        } else {
+                            (bubble_x + size_px + gap).min((left + width - menu_w).max(left))
+                        }
+                    } else {
+                        raw_x.clamp(left, (left + width - menu_w).max(left))
+                    };
                     let y = (self.bubble_pos.y.round() as i32)
                         .clamp(top, (top + height - menu_h).max(top));
                     ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
@@ -3719,6 +3744,7 @@ impl App {
                         menu_w as f32 / ppp,
                         menu_h as f32 / ppp,
                     )));
+                    self.bubble_menu_origin = Some(egui::pos2(x as f32, y as f32));
                     set_rect(x, y, menu_w, menu_h);
                     platform::clip_bubble(0);
                     platform::borderless();
@@ -3969,7 +3995,10 @@ impl App {
                 }
 
                 if self.bubble_menu {
-                    let menu_pos = rect.left_top();
+                    let menu_pos = match (absolute, self.bubble_menu_origin) {
+                        (true, Some(origin)) => egui::pos2(origin.x / ppp, origin.y / ppp),
+                        _ => rect.left_top(),
+                    };
                     let mut choose = 0u8;
                     let t = (self.bubble_menu_at.elapsed().as_secs_f32() / 0.14).min(1.0);
                     let eased = 1.0 - (1.0 - t).powi(3);
@@ -3981,7 +4010,11 @@ impl App {
                         .fixed_pos(menu_pos + egui::vec2(0.0, (1.0 - eased) * 5.0))
                         .show(ctx, |ui| {
                             ui.set_opacity(eased);
-                            ui.set_clip_rect(rect);
+                            ui.set_clip_rect(if absolute {
+                                ui.ctx().content_rect()
+                            } else {
+                                rect
+                            });
                             egui::Frame::new()
                                 .fill(mantle())
                                 .stroke(egui::Stroke::new(
@@ -4131,6 +4164,7 @@ impl App {
         }
         self.bubble_menu = false;
         self.bubble_menu_rect = None;
+        self.bubble_menu_origin = None;
         let ppp = ctx.pixels_per_point();
         platform::borderless();
         platform::reset_menu_poll();

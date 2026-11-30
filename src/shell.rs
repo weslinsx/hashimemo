@@ -14,7 +14,7 @@ use raw_window_handle::{
 use wayland_client::globals::{registry_queue_init, GlobalList};
 use wayland_client::protocol::{
     wl_callback, wl_compositor::WlCompositor, wl_keyboard, wl_output, wl_pointer,
-    wl_registry::WlRegistry, wl_seat, wl_surface::WlSurface,
+    wl_region::WlRegion, wl_registry::WlRegistry, wl_seat, wl_surface::WlSurface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, QueueHandle};
 use wayland_protocols::wp::cursor_shape::v1::client::{
@@ -158,6 +158,9 @@ pub struct State {
     ime_rect: Option<Rect>,
     surface: Option<Surf>,
     bubble_at: Option<(i32, i32)>,
+    bubble_rect: Option<(i32, i32, i32, i32)>,
+    bubble_extra: Option<(i32, i32, i32, i32)>,
+    bubble_grabbed: bool,
     format: wgpu::TextureFormat,
     alpha: wgpu::CompositeAlphaMode,
     redraw: bool,
@@ -235,6 +238,9 @@ impl State {
             ime_rect: None,
             surface: None,
             bubble_at: None,
+            bubble_rect: None,
+            bubble_extra: None,
+            bubble_grabbed: false,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
             alpha: wgpu::CompositeAlphaMode::Auto,
             redraw: true,
@@ -301,13 +307,13 @@ fn create_surface(
             &qh,
             (),
         );
+        let ((ow, oh), _) = st.output_size(monitor);
         layer.set_anchor(Anchor::Top | Anchor::Left);
-        layer.set_size(BUBBLE_SIZE, BUBBLE_SIZE);
+        layer.set_size(ow.max(BUBBLE_SIZE), oh.max(BUBBLE_SIZE));
         layer.set_exclusive_zone(-1);
         // OnDemand: clicar na bolha dá foco a ela (Esc fecha o menu)
         layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
-        let (bx, by) = st.bubble_at.unwrap_or((0, 0));
-        layer.set_margin(by, 0, 0, bx);
+        layer.set_margin(0, 0, 0, 0);
         Role::Layer(layer)
     } else if mode == Mode::Docked && st.layer_shell.is_some() {
         let shell = st.layer_shell.as_ref().unwrap();
@@ -499,35 +505,37 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
                     }
                 }
                 platform::ShellCmd::Bubble { x, y } => {
-                    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
-                        eprintln!("HashiMemo: bolha em {x},{y}");
-                    }
                     st.bubble_at = Some((x, y));
+                    st.bubble_rect = Some((x, y, BUBBLE_SIZE as i32, BUBBLE_SIZE as i32));
+                    st.bubble_extra = None;
                     if mode != Mode::Bubble || st.surface.is_none() {
                         mode = Mode::Bubble;
                         recreate = true;
                         visibility = Some(true);
+                    } else {
+                        update_input(&mut st, &qh);
                     }
                 }
                 platform::ShellCmd::BubbleRect { x, y, w, h } => {
-                    st.bubble_at = Some((x, y));
-                    if let Some(surf) = st.surface.as_mut()
+                    if h as u32 > BUBBLE_SIZE {
+                        // menu: área de input extra, superfície continua fixa
+                        st.bubble_extra = Some((x, y, w, h));
+                    } else {
+                        st.bubble_at = Some((x, y));
+                        st.bubble_rect = Some((x, y, w, h));
+                        st.bubble_extra = None;
+                    }
+                    if let Some(surf) = st.surface.as_ref()
                         && let Role::Layer(layer) = &surf.role
                     {
-                        layer.set_margin(y, 0, 0, x);
-                        let (w, h) = (w.max(1) as u32, h.max(1) as u32);
-                        if (w, h) != surf.logical {
-                            layer.set_size(w, h);
-                            surf.logical = (w, h);
-                        }
-                        // menu aberto ocupa teclado (Esc fecha); bolha não rouba foco
-                        layer.set_keyboard_interactivity(if h > BUBBLE_SIZE {
+                        layer.set_keyboard_interactivity(if st.bubble_extra.is_some() {
                             KeyboardInteractivity::Exclusive
                         } else {
                             KeyboardInteractivity::OnDemand
                         });
                         surf.wl.commit();
                     }
+                    update_input(&mut st, &qh);
                 }
                 platform::ShellCmd::Quit => st.quit = true,
             }
@@ -816,6 +824,26 @@ impl HasWindowHandle for WaylandSurfaceH {
 unsafe impl Send for WaylandSurfaceH {}
 unsafe impl Sync for WaylandSurfaceH {}
 
+fn update_input(st: &mut State, qh: &QueueHandle<State>) {
+    let Some(surf) = st.surface.as_ref() else {
+        return;
+    };
+    let region = st.compositor.create_region(qh, ());
+    if st.bubble_grabbed {
+        region.add(0, 0, 1_000_000, 1_000_000);
+    } else {
+        if let Some((x, y, w, h)) = st.bubble_rect {
+            region.add(x, y, w.max(1), h.max(1));
+        }
+        if let Some((x, y, w, h)) = st.bubble_extra {
+            region.add(x, y, w.max(1), h.max(1));
+        }
+    }
+    surf.wl.set_input_region(Some(&region));
+    region.destroy();
+    surf.wl.commit();
+}
+
 fn wake_pipe() -> Result<(OwnedFd, i32), String> {
     let mut fds = [0i32; 2];
     let rc = unsafe { libc::pipe2(fds.as_mut_ptr(), libc::O_CLOEXEC | libc::O_NONBLOCK) };
@@ -1009,5 +1037,6 @@ delegate_noop!(State: ignore WlSurface);
 delegate_noop!(State: ignore ZwpTextInputManagerV3);
 delegate_noop!(State: ignore WpCursorShapeManagerV1);
 delegate_noop!(State: ignore WpCursorShapeDeviceV1);
+delegate_noop!(State: ignore WlRegion);
 delegate_noop!(State: ignore wl_callback::WlCallback);
 delegate_noop!(State: ignore ZwlrLayerShellV1);
