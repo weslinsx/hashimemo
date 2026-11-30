@@ -1,6 +1,6 @@
 //! Índice da plataforma: janela Win32 (dock/foco/topmost), bandeja e thread de controle
 //! (hotkey global + menu do tray), que funciona mesmo com a janela oculta.
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 static TASKBAR_GEN: AtomicU64 = AtomicU64::new(0);
@@ -156,8 +156,23 @@ pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
 }
 
 #[cfg(not(windows))]
+static OUTPUTS: std::sync::Mutex<Vec<(i32, i32, i32, i32)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(not(windows))]
+pub fn set_outputs(list: Vec<(i32, i32, i32, i32)>) {
+    if let Ok(mut slot) = OUTPUTS.lock() {
+        *slot = list;
+    }
+}
+
+#[cfg(not(windows))]
 pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
-    vec![(0, 0, 1920, 1080)]
+    let list = OUTPUTS.lock().map(|list| list.clone()).unwrap_or_default();
+    if list.is_empty() {
+        vec![(0, 0, 1920, 1080)]
+    } else {
+        list
+    }
 }
 
 #[cfg(windows)]
@@ -237,7 +252,9 @@ pub fn apply_level(level: &str, monitor: usize) {
 }
 
 #[cfg(not(windows))]
-pub fn apply_level(_level: &str, _monitor: usize) {}
+pub fn apply_level(level: &str, _monitor: usize) {
+    shell_cmd(ShellCmd::Level(level.to_string()));
+}
 
 #[cfg(windows)]
 pub fn focus_size(monitor: usize) -> (u32, u32) {
@@ -251,8 +268,14 @@ pub fn focus_size(monitor: usize) -> (u32, u32) {
 }
 
 #[cfg(not(windows))]
-pub fn focus_size(_monitor: usize) -> (u32, u32) {
-    (1280, 720)
+pub fn focus_size(monitor: usize) -> (u32, u32) {
+    let list = monitors();
+    let (_, _, width, height) = list
+        .get(monitor)
+        .copied()
+        .or_else(|| list.first().copied())
+        .unwrap_or((0, 0, 1920, 1080));
+    ((width as f32 * 0.7) as u32, (height as f32 * 0.7) as u32)
 }
 
 #[cfg(windows)]
@@ -1348,6 +1371,67 @@ fn wake() {
             }
         }
     }
+    #[cfg(not(windows))]
+    {
+        let fd = WAKE_FD.load(Ordering::SeqCst);
+        if fd >= 0 {
+            let byte = 1u8;
+            unsafe {
+                libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+
+#[cfg(not(windows))]
+pub fn set_wake_fd(fd: i32) {
+    WAKE_FD.store(fd, Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub enum ShellCmd {
+    Show,
+    Hide,
+    Level(String),
+    Quit,
+}
+
+#[cfg(not(windows))]
+static SHELL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<ShellCmd>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(not(windows))]
+pub fn set_shell_tx(tx: std::sync::mpsc::Sender<ShellCmd>) {
+    if let Ok(mut slot) = SHELL_TX.lock() {
+        *slot = Some(tx);
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_cmd(cmd: ShellCmd) {
+    if let Ok(slot) = SHELL_TX.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.send(cmd);
+    }
+    wake();
+}
+
+#[cfg(not(windows))]
+static LAYER_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(not(windows))]
+pub fn set_layer_fallback(value: bool) {
+    LAYER_FALLBACK.store(value, Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+pub fn layer_fallback() -> bool {
+    LAYER_FALLBACK.load(Ordering::SeqCst)
 }
 
 pub fn request_toggle() {
@@ -1397,14 +1481,7 @@ static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
 #[cfg(not(windows))]
 pub fn hide_window() {
     WINDOW_VISIBLE.store(false, Ordering::SeqCst);
-    if let Ok(slot) = CTX.lock()
-        && let Some(ctx) = slot.as_ref()
-    {
-        // Wayland não deixa esconder de verdade e minimizar congela o loop de eventos:
-        // encolher para 1x1 mantém o app vivo para o clique na bandeja restaurar.
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(1.0, 1.0)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1.0, 1.0)));
-    }
+    shell_cmd(ShellCmd::Hide);
 }
 
 #[cfg(windows)]
@@ -1425,13 +1502,7 @@ pub fn show_window() {
 #[cfg(not(windows))]
 pub fn show_window() {
     WINDOW_VISIBLE.store(true, Ordering::SeqCst);
-    if let Ok(slot) = CTX.lock()
-        && let Some(ctx) = slot.as_ref()
-    {
-        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(320.0, 400.0)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(360.0, 900.0)));
-        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-    }
+    shell_cmd(ShellCmd::Show);
 }
 
 #[cfg(windows)]

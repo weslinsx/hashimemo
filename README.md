@@ -68,7 +68,7 @@ chmod +x HashiMemo-0.1.0-x86_64.AppImage
 ./HashiMemo-0.1.0-x86_64.AppImage
 ```
 
-No Linux a janela abre como janela normal, com bandeja na área de notificação (StatusNotifierItem, via D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez) e captura da janela ativa pelo `spectacle`. A bolha Kami e o rail docked com espaço reservado chegam na próxima versão.
+No Linux o app é Wayland nativo: no modo *docked* o rail mora numa `zwlr_layer_shell_v1` e reserva 360 px na borda direita (as janelas maximizadas param antes dele); nos modos *flutuante*, *maximizado* e *foco* vira uma janela xdg normal. Bandeja na área de notificação (StatusNotifierItem por D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez), captura da janela ativa pelo `spectacle` e entrada por `text-input-v3` (IME). Sem layer-shell no compositor, o rail cai para janela normal e avisa nas configurações. A bolha Kami é exclusiva do Windows.
 
 ### KDE Plasma com tiling
 

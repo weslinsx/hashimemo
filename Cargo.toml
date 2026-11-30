@@ -53,6 +53,16 @@ ksni = { version = "0.3", features = ["blocking"] }
 ashpd = { version = "0.14", features = ["global_shortcuts", "tokio"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = "0.3"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wgpu = "30"
+egui-wgpu = "0.37"
+pollster = "0.4"
+raw-window-handle = "0.6"
+xkbcommon = "0.8"
+libc = "0.2"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

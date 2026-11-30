@@ -21,6 +21,8 @@ mod platform;
 mod linux_tray;
 #[cfg(not(windows))]
 mod linux_hotkey;
+#[cfg(not(windows))]
+mod shell;
 mod settings;
 mod secure;
 mod store;
@@ -2094,8 +2096,8 @@ fn relative(mtime: u64) -> String {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    fn logic_impl(&mut self, ctx: &egui::Context) {
         match platform::take_request() {
             1 => self.toggle_visibility(ctx),
             2 => {
@@ -2117,7 +2119,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui_impl(&mut self, root: &mut egui::Ui) {
         let ctx_owned = root.ctx().clone();
         let ctx = &ctx_owned;
         ctx.request_repaint_after(Duration::from_millis(400));
@@ -2753,10 +2755,29 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self) {
+    fn exit_cleanup(&mut self) {
         self.flush();
         save_settings(&self.settings);
         release_appbar();
+    }
+}
+
+#[cfg(windows)]
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.logic_impl(ctx);
+    }
+
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui_impl(root);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        App::clear_color(self, visuals)
+    }
+
+    fn on_exit(&mut self) {
+        self.exit_cleanup();
     }
 }
 
@@ -5531,6 +5552,15 @@ impl App {
                                 });
                         } else {
                             ui.label(RichText::new(label).size(fs(12.0)).color(subtext()));
+                            if platform::layer_fallback() {
+                                ui.label(
+                                    RichText::new(
+                                        "Sem layer-shell neste compositor: a janela fica solta, sem reservar espaço.",
+                                    )
+                                    .size(fs(10.0))
+                                    .color(peach()),
+                                );
+                            }
                         }
                         ui.add_space(4.0);
 
@@ -6714,7 +6744,11 @@ fn preview_text(body: &str) -> String {
 }
 
 fn configure(cc: &eframe::CreationContext<'_>) {
-    apply_visuals(&cc.egui_ctx);
+    configure_ctx(&cc.egui_ctx);
+}
+
+fn configure_ctx(egui_ctx: &egui::Context) {
+    apply_visuals(egui_ctx);
 
     let mut fonts = egui::FontDefinitions::default();
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
@@ -6739,6 +6773,41 @@ fn configure(cc: &eframe::CreationContext<'_>) {
             .font_data
             .insert("segoe-emoji".into(), egui::FontData::from_owned(bytes).into());
     }
+    #[cfg(not(windows))]
+    {
+        // sem a familia "bold" os titulos saem como quadrados
+        let candidates = [
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
+        ];
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts
+                    .font_data
+                    .insert("linux-bold".into(), egui::FontData::from_owned(bytes).into());
+                fonts.families.insert(
+                    egui::FontFamily::Name("bold".into()),
+                    vec!["linux-bold".into()],
+                );
+                break;
+            }
+        }
+        if !fonts
+            .families
+            .contains_key(&egui::FontFamily::Name("bold".into()))
+        {
+            let proportional = fonts
+                .families
+                .get(&egui::FontFamily::Proportional)
+                .cloned()
+                .unwrap_or_default();
+            fonts
+                .families
+                .insert(egui::FontFamily::Name("bold".into()), proportional);
+        }
+    }
     // emoji em qualquer familia (inclusive negrito/titulos)
     let emoji: Vec<String> = ["NotoEmoji-Regular", "emoji-icon-font", "segoe-emoji"]
         .iter()
@@ -6759,9 +6828,9 @@ fn configure(cc: &eframe::CreationContext<'_>) {
             }
         }
     }
-    cc.egui_ctx.set_fonts(fonts);
+    egui_ctx.set_fonts(fonts);
 
-    apply_style(&cc.egui_ctx, 100);
+    apply_style(egui_ctx, 100);
 }
 
 fn apply_style(ctx: &egui::Context, percent: u16) {
@@ -6816,39 +6885,52 @@ fn main() -> eframe::Result<()> {
     if platform::second_instance() {
         return Ok(());
     }
-    let icon = image::load_from_memory(include_bytes!("../assets/app-256.png"))
-        .map(|image| image.to_rgba8())
-        .ok()
-        .map(|rgba| egui::IconData {
-            width: rgba.width(),
-            height: rgba.height(),
-            rgba: rgba.into_raw(),
-        });
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([360.0, 900.0])
-        .with_min_inner_size([320.0, 480.0])
-        .with_decorations(false)
-        .with_always_on_top()
-        .with_transparent(true)
-        .with_resizable(true)
-        .with_title("HashiMemoNative");
-    if let Some(icon) = icon {
-        viewport = viewport.with_icon(icon);
-    }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
     platform::start_control();
-    eframe::run_native(
-        "HashiMemo",
-        options,
-        Box::new(|cc| {
-            configure(cc);
-            platform::set_context(cc.egui_ctx.clone());
-            Ok(Box::new(App::new()))
-        }),
-    )
+    #[cfg(not(windows))]
+    {
+        match shell::run(App::new()) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                eprintln!("HashiMemo: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let icon = image::load_from_memory(include_bytes!("../assets/app-256.png"))
+            .map(|image| image.to_rgba8())
+            .ok()
+            .map(|rgba| egui::IconData {
+                width: rgba.width(),
+                height: rgba.height(),
+                rgba: rgba.into_raw(),
+            });
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_inner_size([360.0, 900.0])
+            .with_min_inner_size([320.0, 480.0])
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_transparent(true)
+            .with_resizable(true)
+            .with_title("HashiMemoNative");
+        if let Some(icon) = icon {
+            viewport = viewport.with_icon(icon);
+        }
+        let options = eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        };
+        eframe::run_native(
+            "HashiMemo",
+            options,
+            Box::new(|cc| {
+                configure(cc);
+                platform::set_context(cc.egui_ctx.clone());
+                Ok(Box::new(App::new()))
+            }),
+        )
+    }
 }
 
 #[cfg(test)]
