@@ -129,6 +129,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 }
             }
             wl_keyboard::Event::Enter { .. } => {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: teclado entrou");
+                }
                 st.focused = true;
                 if let Some(ime) = st.text_input.as_ref() {
                     ime.enable();
@@ -161,6 +164,8 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                     state.update_mask(mods_depressed, mods_latched, mods_locked, 0, 0, group);
                 }
                 st.mods = modifiers(mods_depressed);
+                // egui só atualiza input.modifiers por este evento
+                st.events.push(Event::ModifiersChanged(st.mods));
                 st.redraw = true;
             }
             wl_keyboard::Event::Key {
@@ -168,6 +173,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                 state: keystate,
                 ..
             } => {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: tecla crua {}", key + 8);
+                }
                 let pressed = matches!(keystate, WEnum::Value(wl_keyboard::KeyState::Pressed));
                 let keycode = key + 8;
                 let Some(xkb_state) = st.xkb_state.as_ref() else {

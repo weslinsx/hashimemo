@@ -464,9 +464,9 @@ pub fn set_rect(x: i32, y: i32, w: i32, h: i32) {
 }
 
 #[cfg(not(windows))]
-pub fn set_rect(x: i32, y: i32, _w: i32, _h: i32) {
-    // no Wayland só a bolha pode ser movida (margens do layer surface)
-    shell_cmd(ShellCmd::BubbleMove { x, y });
+pub fn set_rect(x: i32, y: i32, w: i32, h: i32) {
+    // no Wayland só a bolha se move/redimensiona (margens e tamanho do layer surface)
+    shell_cmd(ShellCmd::BubbleRect { x, y, w, h });
 }
 
 /// Recorta a primeira linha da janela, onde o DWM desenha a borda de 1 px.
@@ -1421,7 +1421,7 @@ pub enum ShellCmd {
     Hide,
     Level(String),
     Bubble { x: i32, y: i32 },
-    BubbleMove { x: i32, y: i32 },
+    BubbleRect { x: i32, y: i32, w: i32, h: i32 },
     Quit,
 }
 

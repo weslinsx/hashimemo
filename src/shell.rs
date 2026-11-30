@@ -304,7 +304,8 @@ fn create_surface(
         layer.set_anchor(Anchor::Top | Anchor::Left);
         layer.set_size(BUBBLE_SIZE, BUBBLE_SIZE);
         layer.set_exclusive_zone(-1);
-        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        // OnDemand: clicar na bolha dá foco a ela (Esc fecha o menu)
+        layer.set_keyboard_interactivity(KeyboardInteractivity::OnDemand);
         let (bx, by) = st.bubble_at.unwrap_or((0, 0));
         layer.set_margin(by, 0, 0, bx);
         Role::Layer(layer)
@@ -432,11 +433,24 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
             .copied()
             .find(|format| format.is_srgb())
             .unwrap_or(caps.formats[0]);
+        // transparência de verdade: o modo "opaco" pintaria a bolha de preto
         st.alpha = caps
             .alpha_modes
-            .first()
+            .iter()
             .copied()
-            .unwrap_or(wgpu::CompositeAlphaMode::Auto);
+            .find(|mode| matches!(mode, wgpu::CompositeAlphaMode::PreMultiplied))
+            .or_else(|| {
+                caps.alpha_modes
+                    .iter()
+                    .copied()
+                    .find(|mode| matches!(mode, wgpu::CompositeAlphaMode::PostMultiplied))
+            })
+            .unwrap_or_else(|| {
+                caps.alpha_modes
+                    .first()
+                    .copied()
+                    .unwrap_or(wgpu::CompositeAlphaMode::Auto)
+            });
         st.surface.as_mut().unwrap().physical = (0, 0);
     }
     let (device, gpu_queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -495,12 +509,23 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
                         visibility = Some(true);
                     }
                 }
-                platform::ShellCmd::BubbleMove { x, y } => {
+                platform::ShellCmd::BubbleRect { x, y, w, h } => {
                     st.bubble_at = Some((x, y));
-                    if let Some(surf) = st.surface.as_ref()
+                    if let Some(surf) = st.surface.as_mut()
                         && let Role::Layer(layer) = &surf.role
                     {
                         layer.set_margin(y, 0, 0, x);
+                        let (w, h) = (w.max(1) as u32, h.max(1) as u32);
+                        if (w, h) != surf.logical {
+                            layer.set_size(w, h);
+                            surf.logical = (w, h);
+                        }
+                        // menu aberto ocupa teclado (Esc fecha); bolha não rouba foco
+                        layer.set_keyboard_interactivity(if h > BUBBLE_SIZE {
+                            KeyboardInteractivity::Exclusive
+                        } else {
+                            KeyboardInteractivity::OnDemand
+                        });
                         surf.wl.commit();
                     }
                 }
