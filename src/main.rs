@@ -4030,8 +4030,11 @@ impl App {
                                 })
                                 .inner_margin(egui::Margin::symmetric(8, 8))
                                 .show(ui, |ui| {
-                                    ui.set_width(rect.width() - 16.0);
-                                    let menu_width = rect.width() - 18.0;
+                                    // no Linux a janela é a tela inteira, então a
+                                    // largura do menu vem do tamanho pedido (188)
+                                    let menu_box = if absolute { 188.0 } else { rect.width() };
+                                    ui.set_width(menu_box - 16.0);
+                                    let menu_width = menu_box - 18.0;
                                     let item = |ui: &mut egui::Ui,
                                                 label: &str,
                                                 danger: bool|
