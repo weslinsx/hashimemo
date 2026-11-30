@@ -45,7 +45,7 @@ impl Tracker {
     }
 }
 
-fn run_script(source: &str, name: &str) {
+pub fn run_script(source: &str, name: &str) {
     let path = std::env::temp_dir().join(format!("{name}.js"));
     if std::fs::write(&path, source).is_err() {
         return;
@@ -144,6 +144,28 @@ pub fn request_show() -> bool {
             .await
             .is_ok()
     })
+}
+
+/// Encosta a janela flutuante na direita, na altura da área útil (o KWin
+/// posiciona janelas xdg onde quer; só um script do próprio KWin consegue
+/// devolvê-la para a borda).
+pub fn place_floating(width: i32) {
+    std::thread::spawn(move || {
+        for delay in [220u64, 650] {
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let script = format!(
+                r#"
+const a = workspace.clientArea(2, workspace.activeScreen, workspace.currentDesktop);
+for (const w of workspace.windowList()) {{
+    if (String(w.resourceClass) === "HashiMemo") {{
+        w.frameGeometry = {{x: a.x + a.width - {width}, y: a.y, width: {width}, height: a.height}};
+    }}
+}}
+"#
+            );
+            run_script(&script, "hashimemo-place");
+        }
+    });
 }
 
 pub fn last_foreign() -> Option<WinInfo> {

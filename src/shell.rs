@@ -367,6 +367,10 @@ fn create_surface(
     queue
         .roundtrip(st)
         .map_err(|err| format!("configure da superfície: {err}"))?;
+    if mode == Mode::Float {
+        // xdg não tem posição: pede ao KWin para encostar na direita
+        crate::linux_focus::place_floating(RAIL_WIDTH as i32);
+    }
     Ok(())
 }
 
