@@ -22,6 +22,8 @@ mod linux_tray;
 #[cfg(not(windows))]
 mod linux_hotkey;
 #[cfg(not(windows))]
+mod linux_focus;
+#[cfg(not(windows))]
 mod shell;
 mod settings;
 mod secure;
@@ -6920,6 +6922,7 @@ fn main() -> eframe::Result<()> {
     platform::start_control();
     #[cfg(not(windows))]
     {
+        linux_focus::start();
         match shell::run(App::new()) {
             Ok(()) => return Ok(()),
             Err(err) => {

@@ -1077,9 +1077,33 @@ pub fn capture_active() -> Result<Capture, String> {
 
 #[cfg(not(windows))]
 pub fn capture_active() -> Result<Capture, String> {
-    // o KWin não expõe o título da janela ativa por D-Bus sem abrir o
-    // seletor interativo (queryWindowInfo) nem por protocolo Wayland
-    let title = String::new();
+    // a janela ativa agora é o HashiMemo; a captura precisa ser da última
+    // janela estrangeira, então ela é trazida ao foco e devolvida depois
+    let own = crate::linux_focus::current_uuid();
+    let target = crate::linux_focus::last_foreign();
+    let mut restore = false;
+    if let Some(info) = target.as_ref() {
+        crate::linux_focus::activate(&info.uuid);
+        restore = crate::linux_focus::wait_active(&info.uuid, 1200);
+    }
+    let shot = grab_active_window();
+    if restore
+        && let Some(uuid) = own
+    {
+        crate::linux_focus::activate(&uuid);
+    }
+    let title = target.map(|info| info.caption).unwrap_or_default();
+    let (width, height, pixels) = shot?;
+    Ok(Capture {
+        width,
+        height,
+        pixels,
+        title,
+    })
+}
+
+#[cfg(not(windows))]
+fn grab_active_window() -> Result<(u32, u32, Vec<u8>), String> {
     let path = std::env::temp_dir().join(format!("hashimemo-captura-{}.png", std::process::id()));
     let status = std::process::Command::new("spectacle")
         .args(["-b", "-n", "-a", "-o"])
@@ -1097,12 +1121,7 @@ pub fn capture_active() -> Result<Capture, String> {
     let image = image::load_from_memory(&bytes?)
         .map_err(|err| format!("captura ilegível: {err}"))?
         .to_rgba8();
-    Ok(Capture {
-        width: image.width(),
-        height: image.height(),
-        pixels: image.into_raw(),
-        title,
-    })
+    Ok((image.width(), image.height(), image.into_raw()))
 }
 
 // ---------------------------------------------------------------- appbar
