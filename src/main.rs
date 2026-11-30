@@ -2019,7 +2019,7 @@ fn bubble_menu_width(ctx: &egui::Context) -> f32 {
         });
         widest = widest.max(galley.size().x);
     }
-    (widest + 8.0 + 10.0 + 16.0).ceil().max(120.0)
+    (widest + 8.0 + 6.0 + 12.0).ceil().max(110.0)
 }
 
 fn fingerprint(note: &Note) -> String {
@@ -2263,6 +2263,10 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.exit_bubble(ctx);
             } else if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                // consome para o handler global não trocar de nível junto
+                ctx.input_mut(|input| {
+                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+                });
                 if self.bubble_menu {
                     self.close_bubble_menu(ctx);
                 } else {
@@ -2339,7 +2343,7 @@ impl App {
             self.search_open = true;
             self.focus_search = true;
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        if !self.bubble && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.pin_action.is_some() {
                 self.pin_action = None;
                 self.pin_input.clear();
@@ -3737,7 +3741,7 @@ impl App {
                         };
                     // no Linux a bolha continua visível: o menu abre ao lado dela
                     let x = if cfg!(not(windows)) {
-                        let gap = (8.0 * ppp) as i32;
+                        let gap = (4.0 * ppp) as i32;
                         let bubble_x = self.bubble_pos.x.round() as i32;
                         if self.bubble_menu_left {
                             (bubble_x - menu_w - gap).max(left)
@@ -4045,7 +4049,7 @@ impl App {
                                     spread: 0,
                                     color: Color32::from_black_alpha(140),
                                 })
-                                .inner_margin(egui::Margin::symmetric(8, 8))
+                                .inner_margin(egui::Margin::symmetric(6, 6))
                                 .show(ui, |ui| {
                                     // no Linux a janela é a tela inteira, então a
                                     // largura do menu vem do tamanho pedido (188)
@@ -4054,8 +4058,8 @@ impl App {
                                     } else {
                                         rect.width()
                                     };
-                                    ui.set_width(menu_box - 16.0);
-                                    let menu_width = menu_box - 18.0;
+                                    ui.set_width(menu_box - 12.0);
+                                    let menu_width = menu_box - 12.0;
                                     let item = |ui: &mut egui::Ui,
                                                 label: &str,
                                                 danger: bool|
@@ -6905,14 +6909,18 @@ fn configure_ctx(egui_ctx: &egui::Context) {
             }
         }
         // setas, caixas de marcar, travessões: as fontes padrão do egui não têm
-        for path in [
-            "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
-            "/usr/share/fonts/TTF/DejaVuSans.ttf",
-            "/usr/share/fonts/truetype/ttf-dejavu/DejaVuSans.ttf",
+        for (path, name) in [
+            ("/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf", "linux-symbols2"),
+            ("/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf", "linux-symbols"),
+            ("/usr/share/fonts/TTF/DejaVuSans.ttf", "linux-dejavu"),
+            ("/usr/share/fonts/truetype/ttf-dejavu/DejaVuSans.ttf", "linux-dejavu"),
         ] {
             if let Ok(bytes) = std::fs::read(path) {
+                if fonts.font_data.contains_key(name) {
+                    continue;
+                }
                 fonts.font_data.insert(
-                    "linux-symbols".into(),
+                    name.into(),
                     egui::FontData::from_owned(bytes).into(),
                 );
                 for family in [
@@ -6921,10 +6929,9 @@ fn configure_ctx(egui_ctx: &egui::Context) {
                     egui::FontFamily::Name("bold".into()),
                 ] {
                     if let Some(list) = fonts.families.get_mut(&family) {
-                        list.push("linux-symbols".into());
+                        list.push(name.into());
                     }
                 }
-                break;
             }
         }
     }

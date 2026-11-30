@@ -829,7 +829,9 @@ fn update_input(st: &mut State, qh: &QueueHandle<State>) {
         return;
     };
     let region = st.compositor.create_region(qh, ());
-    if st.bubble_grabbed {
+    if st.bubble_grabbed || st.bubble_extra.is_some() {
+        // arraste ou menu aberto: a superfície inteira recebe o ponteiro,
+        // senão o clique fora do menu (e o Esc) nunca chegam no app
         region.add(0, 0, 1_000_000, 1_000_000);
     } else {
         if let Some((x, y, w, h)) = st.bubble_rect {
