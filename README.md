@@ -68,7 +68,17 @@ chmod +x HashiMemo-0.1.0-x86_64.AppImage
 ./HashiMemo-0.1.0-x86_64.AppImage
 ```
 
-A integração de bandeja e atalho global no Linux chega nas próximas versões; nesta, janela, editor, notas e atalhos do app funcionam.
+No Linux a janela abre como janela normal, com bandeja na área de notificação (StatusNotifierItem, via D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez) e captura da janela ativa pelo `spectacle`. A bolha Kami e o rail docked com espaço reservado chegam na próxima versão.
+
+### KDE Plasma com tiling
+
+Apps de tiling, como o Polonium, tratam a janela como qualquer outra. Para o HashiMemo não ser tiled, adicione `[Hh]ashi[Mm]emo` em *IgnoreWindowClasses*:
+
+```sh
+kwriteconfig6 --file kwinrc --group Script-polonium --key IgnoreWindowClasses \
+  "$(kreadconfig6 --file kwinrc --group Script-polonium --key IgnoreWindowClasses), [Hh]ashi[Mm]emo"
+qdbus6 org.kde.KWin /KWin reconfigure
+```
 
 ## Primeiro uso
 

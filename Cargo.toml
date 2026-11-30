@@ -23,7 +23,6 @@ uuid = { version = "1", features = ["v7"] }
 time = { version = "0.3", features = ["formatting", "parsing", "macros", "local-offset"] }
 animato = "1.7.4"
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-tray-icon = "0.27.0"
 notify = "9"
 argon2 = "0.5"
 aes-gcm = "0.10"
@@ -32,6 +31,7 @@ getrandom = "0.3"
 arboard = "3"
 
 [target.'cfg(windows)'.dependencies]
+tray-icon = "0.27.0"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
@@ -48,7 +48,13 @@ windows = { version = "0.62", features = [
   "Win32_Storage_FileSystem",
 ] }
 
-[build-dependencies]
+[target.'cfg(not(windows))'.dependencies]
+ksni = { version = "0.3", features = ["blocking"] }
+ashpd = { version = "0.14", features = ["global_shortcuts", "tokio"] }
+tokio = { version = "1", features = ["rt", "time"] }
+futures-util = "0.3"
+
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
 
 [profile.release]

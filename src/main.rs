@@ -14,10 +14,13 @@ use animato::{Easing, Tween, Update};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText};
 use notify::Watcher;
 use serde_yaml_ng::{Mapping, Value};
-use tray_icon::TrayIcon;
 
 mod markdown;
 mod platform;
+#[cfg(not(windows))]
+mod linux_tray;
+#[cfg(not(windows))]
+mod linux_hotkey;
 mod settings;
 mod secure;
 mod store;
@@ -121,7 +124,7 @@ struct App {
     level_fade: Tween<f32>,
     list_at: Instant,
     kami: HashMap<(String, u32), egui::TextureHandle>,
-    tray: Option<TrayIcon>,
+    tray: Option<platform::TrayHandle>,
     visible: bool,
     sel: Option<(usize, usize)>,
     focus_search: bool,
@@ -286,6 +289,10 @@ fn arg_value(flag: &str) -> Option<String> {
 impl App {
     fn new() -> Self {
         let mut settings = load_settings();
+        // no Linux a bolha depende de posicionar janela, que o Wayland não permite
+        if !cfg!(windows) {
+            settings.minimize_mode = "hide".into();
+        }
         if let Some(level) = arg_value("--level") {
             settings.docked = level == "docked";
             settings.level = level;
@@ -2164,6 +2171,9 @@ impl eframe::App for App {
             apply_level(&level, self.settings.monitor);
             platform::borderless();
             self.sync_taskbar(ctx);
+            if !cfg!(windows) {
+                platform::set_autostart(self.settings.autostart);
+            }
             self.apply_level_constraints(ctx, &level);
             if self.start_bubble {
                 self.start_bubble = false;
@@ -5496,28 +5506,32 @@ impl App {
                         } else {
                             "Bolinha (Kami)"
                         };
-                        egui::ComboBox::from_id_salt("minimize")
-                            .width(width)
-                            .selected_text(label)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.settings.minimize_mode,
-                                        "bubble".to_string(),
-                                        "Bolinha (Kami)",
-                                    )
-                                    .changed()
-                                    || ui
+                        if cfg!(windows) {
+                            egui::ComboBox::from_id_salt("minimize")
+                                .width(width)
+                                .selected_text(label)
+                                .show_ui(ui, |ui| {
+                                    if ui
                                         .selectable_value(
                                             &mut self.settings.minimize_mode,
-                                            "hide".to_string(),
-                                            "Só ocultar",
+                                            "bubble".to_string(),
+                                            "Bolinha (Kami)",
                                         )
                                         .changed()
-                                {
-                                    save_settings(&self.settings);
-                                }
-                            });
+                                        || ui
+                                            .selectable_value(
+                                                &mut self.settings.minimize_mode,
+                                                "hide".to_string(),
+                                                "Só ocultar",
+                                            )
+                                            .changed()
+                                    {
+                                        save_settings(&self.settings);
+                                    }
+                                });
+                        } else {
+                            ui.label(RichText::new(label).size(fs(12.0)).color(subtext()));
+                        }
                         ui.add_space(4.0);
 
                         if ui

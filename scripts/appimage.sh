@@ -28,6 +28,8 @@ Terminal=false
 Categories=Utility;TextEditor;
 EOF
 
+cp packaging/linux/com.weslinsx.hashimemo.desktop "$APPDIR/com.weslinsx.hashimemo.desktop"
+
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 VERSION="$VERSION" \
   "$TOOL" "$APPDIR" "release/HashiMemo-${VERSION}-x86_64.AppImage"
 echo "AppImage: release/HashiMemo-${VERSION}-x86_64.AppImage"

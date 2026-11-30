@@ -9,8 +9,15 @@ static HOTKEY_VK: AtomicU32 = AtomicU32::new('N' as u32);
 static HOTKEY_DIRTY: AtomicBool = AtomicBool::new(false);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static LAST_FOREIGN: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
+#[cfg(windows)]
 use tray_icon::menu::{CheckMenuItem, Menu, MenuItem};
+#[cfg(windows)]
 use tray_icon::{TrayIcon, TrayIconBuilder};
+
+#[cfg(windows)]
+pub type TrayHandle = TrayIcon;
+#[cfg(not(windows))]
+pub type TrayHandle = crate::linux_tray::Tray;
 
 // ---------------------------------------------------------------- janela
 
@@ -1047,7 +1054,42 @@ pub fn capture_active() -> Result<Capture, String> {
 
 #[cfg(not(windows))]
 pub fn capture_active() -> Result<Capture, String> {
-    Err("captura disponível apenas no Windows".into())
+    let title = kwin_active_caption().unwrap_or_default();
+    let path = std::env::temp_dir().join(format!("hashimemo-captura-{}.png", std::process::id()));
+    let status = std::process::Command::new("spectacle")
+        .args(["-b", "-n", "-a", "-o"])
+        .arg(&path)
+        .status()
+        .map_err(|err| format!("spectacle não encontrado: {err}"))?;
+    let bytes = std::fs::read(&path).map_err(|_| {
+        if status.success() {
+            "captura vazia".to_string()
+        } else {
+            "captura cancelada".to_string()
+        }
+    });
+    let _ = std::fs::remove_file(&path);
+    let image = image::load_from_memory(&bytes?)
+        .map_err(|err| format!("captura ilegível: {err}"))?
+        .to_rgba8();
+    Ok(Capture {
+        width: image.width(),
+        height: image.height(),
+        pixels: image.into_raw(),
+        title,
+    })
+}
+
+#[cfg(not(windows))]
+fn kwin_active_caption() -> Option<String> {
+    let out = std::process::Command::new("qdbus6")
+        .args(["org.kde.KWin", "/KWin", "queryWindowInfo"])
+        .output()
+        .ok()?;
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .find_map(|line| line.strip_prefix("caption: ").map(|text| text.trim().to_string()))
+        .filter(|text| !text.is_empty())
 }
 
 // ---------------------------------------------------------------- appbar
@@ -1164,7 +1206,8 @@ pub fn release_appbar() {}
 
 // ---------------------------------------------------------------- bandeja
 
-pub fn build_tray(checked: bool) -> Option<TrayIcon> {
+#[cfg(windows)]
+pub fn build_tray(checked: bool) -> Option<TrayHandle> {
     let image = image::load_from_memory(include_bytes!("../assets/tray.png"))
         .ok()?
         .to_rgba8();
@@ -1182,6 +1225,11 @@ pub fn build_tray(checked: bool) -> Option<TrayIcon> {
         .with_icon(icon)
         .build()
         .ok()
+}
+
+#[cfg(not(windows))]
+pub fn build_tray(_checked: bool) -> Option<TrayHandle> {
+    crate::linux_tray::Tray::spawn().ok()
 }
 
 // ---------------------------------------------------------------- controle (hotkey + tray)
@@ -1273,7 +1321,7 @@ pub fn window_visible() -> bool {
 
 #[cfg(not(windows))]
 pub fn window_visible() -> bool {
-    true
+    WINDOW_VISIBLE.load(Ordering::SeqCst)
 }
 
 pub fn set_context(ctx: egui::Context) {
@@ -1344,7 +1392,20 @@ pub fn hide_window() {    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE,
 }
 
 #[cfg(not(windows))]
-pub fn hide_window() {}
+static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+#[cfg(not(windows))]
+pub fn hide_window() {
+    WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    if let Ok(slot) = CTX.lock()
+        && let Some(ctx) = slot.as_ref()
+    {
+        // Wayland não deixa esconder de verdade e minimizar congela o loop de eventos:
+        // encolher para 1x1 mantém o app vivo para o clique na bandeja restaurar.
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(1.0, 1.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1.0, 1.0)));
+    }
+}
 
 #[cfg(windows)]
 pub fn show_window() {
@@ -1362,7 +1423,16 @@ pub fn show_window() {
 }
 
 #[cfg(not(windows))]
-pub fn show_window() {}
+pub fn show_window() {
+    WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    if let Ok(slot) = CTX.lock()
+        && let Some(ctx) = slot.as_ref()
+    {
+        ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(320.0, 400.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(360.0, 900.0)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+    }
+}
 
 #[cfg(windows)]
 fn reset_window() {
@@ -1472,7 +1542,30 @@ pub fn set_autostart(enable: bool) {
 }
 
 #[cfg(not(windows))]
-pub fn set_autostart(_enable: bool) {}
+pub fn set_autostart(enable: bool) {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+            std::path::PathBuf::from(home).join(".config")
+        });
+    let path = base.join("autostart").join("hashimemo.desktop");
+    if !enable {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=HashiMemo\nComment=Notas em Markdown\nExec={}\nIcon=hashimemo\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    );
+    let _ = std::fs::write(path, entry);
+}
 
 
 // ---------------------------------------------------------------- menu da bolha
@@ -1632,7 +1725,9 @@ pub fn start_control() {
 }
 
 #[cfg(not(windows))]
-pub fn start_control() {}
+pub fn start_control() {
+    crate::linux_hotkey::start(crate::settings::load_settings().hotkey);
+}
 
 // ---------------------------------------------------------------- instância única
 
@@ -1667,5 +1762,18 @@ pub fn second_instance() -> bool {
 
 #[cfg(not(windows))]
 pub fn second_instance() -> bool {
-    false
+    use std::fs::OpenOptions;
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let path = std::path::PathBuf::from(dir).join("hashimemo.lock");
+    let Ok(file) = OpenOptions::new().create(true).write(true).open(path) else {
+        return false;
+    };
+    match file.try_lock() {
+        // mantém o descritor aberto pelo resto da vida do processo
+        Ok(()) => {
+            std::mem::forget(file);
+            false
+        }
+        Err(_) => true,
+    }
 }
