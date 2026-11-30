@@ -37,6 +37,7 @@ mod input;
 
 pub const RAIL_WIDTH: u32 = 360;
 const RAIL_MIN_HEIGHT: u32 = 480;
+const BUBBLE_SIZE: u32 = 96;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mode {
@@ -44,6 +45,7 @@ pub enum Mode {
     Float,
     Max,
     Focus,
+    Bubble,
 }
 
 impl Mode {
@@ -52,6 +54,7 @@ impl Mode {
             "float" => Self::Float,
             "max" => Self::Max,
             "focus" => Self::Focus,
+            "bubble" => Self::Bubble,
             _ => Self::Docked,
         }
     }
@@ -65,6 +68,7 @@ impl Mode {
                 ((height as f32 * 0.7) as u32).max(RAIL_MIN_HEIGHT),
             ),
             Self::Max => (width.max(640), height.max(RAIL_MIN_HEIGHT)),
+            Self::Bubble => (BUBBLE_SIZE, BUBBLE_SIZE),
         }
     }
 }
@@ -97,6 +101,7 @@ struct Surf {
     scale: f32,
     ready: bool,
     serial: u32,
+    zone: i32,
     zone_applied: bool,
 }
 
@@ -152,6 +157,7 @@ pub struct State {
     focused: bool,
     ime_rect: Option<Rect>,
     surface: Option<Surf>,
+    bubble_at: Option<(i32, i32)>,
     format: wgpu::TextureFormat,
     alpha: wgpu::CompositeAlphaMode,
     redraw: bool,
@@ -228,6 +234,7 @@ impl State {
             focused: false,
             ime_rect: None,
             surface: None,
+            bubble_at: None,
             format: wgpu::TextureFormat::Bgra8UnormSrgb,
             alpha: wgpu::CompositeAlphaMode::Auto,
             redraw: true,
@@ -283,7 +290,25 @@ fn create_surface(
         .create_surface(wgpu::SurfaceTarget::Window(Box::new(handle)))
         .map_err(|err| format!("superfície wgpu: {err}"))?;
 
-    let role = if mode == Mode::Docked && st.layer_shell.is_some() {
+    let role = if mode == Mode::Bubble && st.layer_shell.is_some() {
+        let shell = st.layer_shell.as_ref().unwrap();
+        let output = index.map(|i| st.outputs[i].wl.clone());
+        let layer = shell.get_layer_surface(
+            &wl,
+            output.as_ref(),
+            Layer::Overlay,
+            "hashimemo-bubble".into(),
+            &qh,
+            (),
+        );
+        layer.set_anchor(Anchor::Top | Anchor::Left);
+        layer.set_size(BUBBLE_SIZE, BUBBLE_SIZE);
+        layer.set_exclusive_zone(-1);
+        layer.set_keyboard_interactivity(KeyboardInteractivity::None);
+        let (bx, by) = st.bubble_at.unwrap_or((0, 0));
+        layer.set_margin(by, 0, 0, bx);
+        Role::Layer(layer)
+    } else if mode == Mode::Docked && st.layer_shell.is_some() {
         let shell = st.layer_shell.as_ref().unwrap();
         let output = index.map(|i| st.outputs[i].wl.clone());
         let layer = shell.get_layer_surface(
@@ -323,6 +348,11 @@ fn create_surface(
         scale,
         ready: false,
         serial: 0,
+        zone: if mode == Mode::Docked {
+            RAIL_WIDTH as i32
+        } else {
+            -1
+        },
         zone_applied: false,
     });
     let _ = format;
@@ -451,6 +481,27 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
                     if next != mode || st.surface.is_none() {
                         mode = next;
                         recreate = true;
+                        visibility = Some(true);
+                    }
+                }
+                platform::ShellCmd::Bubble { x, y } => {
+                    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                        eprintln!("HashiMemo: bolha em {x},{y}");
+                    }
+                    st.bubble_at = Some((x, y));
+                    if mode != Mode::Bubble || st.surface.is_none() {
+                        mode = Mode::Bubble;
+                        recreate = true;
+                        visibility = Some(true);
+                    }
+                }
+                platform::ShellCmd::BubbleMove { x, y } => {
+                    st.bubble_at = Some((x, y));
+                    if let Some(surf) = st.surface.as_ref()
+                        && let Role::Layer(layer) = &surf.role
+                    {
+                        layer.set_margin(y, 0, 0, x);
+                        surf.wl.commit();
                     }
                 }
                 platform::ShellCmd::Quit => st.quit = true,
@@ -826,7 +877,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for State {
                     }
                     if !surf.zone_applied {
                         surf.zone_applied = true;
-                        layer.set_exclusive_zone(RAIL_WIDTH as i32);
+                        layer.set_exclusive_zone(surf.zone);
                     }
                     surf.wl.commit();
                     surf.ready = true;

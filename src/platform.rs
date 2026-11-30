@@ -464,7 +464,10 @@ pub fn set_rect(x: i32, y: i32, w: i32, h: i32) {
 }
 
 #[cfg(not(windows))]
-pub fn set_rect(_x: i32, _y: i32, _w: i32, _h: i32) {}
+pub fn set_rect(x: i32, y: i32, _w: i32, _h: i32) {
+    // no Wayland só a bolha pode ser movida (margens do layer surface)
+    shell_cmd(ShellCmd::BubbleMove { x, y });
+}
 
 /// Recorta a primeira linha da janela, onde o DWM desenha a borda de 1 px.
 #[cfg(windows)]
@@ -538,7 +541,10 @@ pub fn enter_bubble(_x: Option<i32>, _y: Option<i32>, size: i32) {
 }
 
 #[cfg(not(windows))]
-pub fn enter_bubble(_x: Option<i32>, _y: Option<i32>, _size: i32) {}
+pub fn enter_bubble(x: Option<i32>, y: Option<i32>, _size: i32) {
+    let (x, y) = (x.unwrap_or(0), y.unwrap_or(0));
+    shell_cmd(ShellCmd::Bubble { x, y });
+}
 
 #[cfg(windows)]
 pub fn clip_bubble(size: i32) {
@@ -567,7 +573,9 @@ pub fn leave_bubble() {
 }
 
 #[cfg(not(windows))]
-pub fn leave_bubble() {}
+pub fn leave_bubble() {
+    // a superfície da bolha já é destruída em hide_window
+}
 
 #[cfg(windows)]
 pub fn borderless() {
@@ -1412,6 +1420,8 @@ pub enum ShellCmd {
     Show,
     Hide,
     Level(String),
+    Bubble { x: i32, y: i32 },
+    BubbleMove { x: i32, y: i32 },
     Quit,
 }
 

@@ -293,10 +293,6 @@ fn arg_value(flag: &str) -> Option<String> {
 impl App {
     fn new() -> Self {
         let mut settings = load_settings();
-        // no Linux a bolha depende de posicionar janela, que o Wayland não permite
-        if !cfg!(windows) {
-            settings.minimize_mode = "hide".into();
-        }
         if let Some(level) = arg_value("--level") {
             settings.docked = level == "docked";
             settings.level = level;
@@ -5544,7 +5540,7 @@ impl App {
                         } else {
                             "Bolinha (Kami)"
                         };
-                        if cfg!(windows) {
+                        if true {
                             egui::ComboBox::from_id_salt("minimize")
                                 .width(width)
                                 .selected_text(label)
@@ -5567,17 +5563,15 @@ impl App {
                                         save_settings(&self.settings);
                                     }
                                 });
-                        } else {
+                        } else if platform::layer_fallback() {
                             ui.label(RichText::new(label).size(fs(12.0)).color(subtext()));
-                            if platform::layer_fallback() {
-                                ui.label(
-                                    RichText::new(
-                                        "Sem layer-shell neste compositor: a janela fica solta, sem reservar espaço.",
-                                    )
-                                    .size(fs(10.0))
-                                    .color(peach()),
-                                );
-                            }
+                            ui.label(
+                                RichText::new(
+                                    "Sem layer-shell neste compositor: a janela fica solta, sem reservar espaço.",
+                                )
+                                .size(fs(10.0))
+                                .color(peach()),
+                            );
                         }
                         ui.add_space(4.0);
 
@@ -6823,6 +6817,28 @@ fn configure_ctx(egui_ctx: &egui::Context) {
             fonts
                 .families
                 .insert(egui::FontFamily::Name("bold".into()), proportional);
+        }
+        // emoji colorido: as fontes embutidas do egui são monocromáticas
+        for path in [
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "linux-emoji".into(),
+                    egui::FontData::from_owned(bytes).into(),
+                );
+                for family in [
+                    egui::FontFamily::Proportional,
+                    egui::FontFamily::Monospace,
+                    egui::FontFamily::Name("bold".into()),
+                ] {
+                    if let Some(list) = fonts.families.get_mut(&family) {
+                        list.insert(1, "linux-emoji".into());
+                    }
+                }
+                break;
+            }
         }
         // setas, caixas de marcar, travessões: as fontes padrão do egui não têm
         for path in [
