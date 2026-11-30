@@ -3606,27 +3606,33 @@ impl App {
                     .input(|input| input.pointer.hover_pos())
                     .map(|pos| (pos - rect.center()).length() <= 40.0)
                     .unwrap_or(false);
+                // arrastar depende da posição global do ponteiro, que o Wayland
+                // não dá ao cliente; no Linux a bolha fica no lugar salvo
                 if response.drag_started() && !locked && !self.bubble_menu && inside {
-                    platform::capture_pointer(true);
-                    if let Some(point) = pointer {
-                        self.bubble_drag = Some(point - self.bubble_pos);
-                        self.bubble_samples.clear();
-                        self.bubble_samples.push((now, self.bubble_pos));
-                        self.bubble_fly = false;
-                        self.bubble_magnet = None;
-                        self.bubble_land = None;
-                        self.bubble_wake = None;
+                    #[cfg(windows)]
+                    {
+                        platform::capture_pointer(true);
+                        if let Some(point) = pointer {
+                            self.bubble_drag = Some(point - self.bubble_pos);
+                            self.bubble_samples.clear();
+                            self.bubble_samples.push((now, self.bubble_pos));
+                            self.bubble_fly = false;
+                            self.bubble_magnet = None;
+                            self.bubble_land = None;
+                            self.bubble_wake = None;
+                        }
                     }
                 }
 
                 if response.dragged() {
                     if let (Some(grab), Some(point)) = (self.bubble_drag, pointer) {
                         let (left, top, width, height) = bubble_area(point);
-                        let x = (point.x - grab.x).round().clamp(
+                        let (target_x, target_y) = (point.x - grab.x, point.y - grab.y);
+                        let x = target_x.round().clamp(
                             (left + BUBBLE_MARGIN) as f32,
                             (left + width - self.bubble_px - BUBBLE_MARGIN) as f32,
                         ) as i32;
-                        let y = (point.y - grab.y).round().clamp(
+                        let y = target_y.round().clamp(
                             (top + BUBBLE_MARGIN) as f32,
                             (top + height - self.bubble_px - BUBBLE_MARGIN) as f32,
                         ) as i32;
