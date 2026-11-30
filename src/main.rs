@@ -2272,6 +2272,9 @@ impl App {
                 } else {
                     self.exit_bubble(ctx);
                 }
+                // não deixa cair no desenho do rail nesta passagem: desenharia
+                // o rail inteiro na superfície de tela cheia (a "piscada")
+                return;
             } else {
                 self.bubble_screen(root);
                 return;
