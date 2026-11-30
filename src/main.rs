@@ -2005,6 +2005,23 @@ impl App {
 
 }
 
+fn bubble_menu_width(ctx: &egui::Context) -> f32 {
+    let font = FontId::proportional(fs(11.5));
+    let mut widest = 0.0_f32;
+    for label in [
+        "Restaurar",
+        "Resetar posição",
+        "Bloquear posição",
+        "Desbloquear posição",
+    ] {
+        let galley = ctx.fonts_mut(|fonts| {
+            fonts.layout_no_wrap(label.to_string(), font.clone(), ink())
+        });
+        widest = widest.max(galley.size().x);
+    }
+    (widest + 8.0 + 10.0 + 16.0).ceil().max(120.0)
+}
+
 fn fingerprint(note: &Note) -> String {
     format!(
         "{}|{}|{}|{}|{}",
@@ -3710,7 +3727,7 @@ impl App {
                     self.bubble_menu_left = self.bubble_pos.x as i32 + (188.0 * ppp) as i32
                         > bubble_area(self.bubble_pos).0 + bubble_area(self.bubble_pos).2;
                     let menu_h = (118.0 * ppp).round() as i32;
-                    let menu_w = (188.0 * ppp).round() as i32;
+                    let menu_w = (bubble_menu_width(ctx) * ppp).round() as i32;
                     let (left, top, width, height) = bubble_area(self.bubble_pos);
                     let raw_x = self.bubble_pos.x.round() as i32
                         - if self.bubble_menu_left {
@@ -4032,7 +4049,11 @@ impl App {
                                 .show(ui, |ui| {
                                     // no Linux a janela é a tela inteira, então a
                                     // largura do menu vem do tamanho pedido (188)
-                                    let menu_box = if absolute { 188.0 } else { rect.width() };
+                                    let menu_box = if absolute {
+                                        bubble_menu_width(ctx)
+                                    } else {
+                                        rect.width()
+                                    };
                                     ui.set_width(menu_box - 16.0);
                                     let menu_width = menu_box - 18.0;
                                     let item = |ui: &mut egui::Ui,
