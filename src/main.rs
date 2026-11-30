@@ -815,6 +815,8 @@ impl App {
         self.settings.docked = level == "docked" && docked;
         save_settings(&self.settings);
         if level == "docked" && !docked {
+            #[cfg(not(windows))]
+            apply_level("float", self.settings.monitor);
             release_appbar();
             set_floating(true);
             self.sync_taskbar(ctx);
@@ -1825,10 +1827,14 @@ impl App {
     }
 
     fn load_editor(&mut self) {
+        let caret = self.ed.as_ref().map(Editor::caret);
         let mut ed = self
             .draft
             .as_ref()
             .map(|draft| Editor::new(&draft.body));
+        if let (Some(editor), Some((block, offset))) = (ed.as_mut(), caret) {
+            editor.set_caret(block, offset);
+        }
         if let (Some(draft), Some(editor)) = (self.draft.as_mut(), ed.as_mut()) {
             draft.body = editor.markdown();
             self.saved = fingerprint(draft);
@@ -2352,7 +2358,10 @@ impl App {
         if let Some(when) = self.fs_at {
             if when.elapsed() > Duration::from_millis(250) {
                 self.fs_at = None;
-                if !self.dirty() {
+                let editing = ctx.memory(|memory| {
+                    memory.has_focus(egui::Id::new("rich-editor"))
+                });
+                if !self.dirty() && !editing {
                     let previous = self.draft.as_ref().map(|draft| draft.id.clone());
                     self.refresh();
                     if let Some(id) = previous {
@@ -6806,6 +6815,29 @@ fn configure_ctx(egui_ctx: &egui::Context) {
             fonts
                 .families
                 .insert(egui::FontFamily::Name("bold".into()), proportional);
+        }
+        // setas, caixas de marcar, travessões: as fontes padrão do egui não têm
+        for path in [
+            "/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/ttf-dejavu/DejaVuSans.ttf",
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "linux-symbols".into(),
+                    egui::FontData::from_owned(bytes).into(),
+                );
+                for family in [
+                    egui::FontFamily::Proportional,
+                    egui::FontFamily::Monospace,
+                    egui::FontFamily::Name("bold".into()),
+                ] {
+                    if let Some(list) = fonts.families.get_mut(&family) {
+                        list.push("linux-symbols".into());
+                    }
+                }
+                break;
+            }
         }
     }
     // emoji em qualquer familia (inclusive negrito/titulos)

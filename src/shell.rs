@@ -142,6 +142,11 @@ pub struct State {
     mods: Modifiers,
     events: Vec<egui::Event>,
     pointer_pos: Option<Pos2>,
+    axis_value: Vec2,
+    axis_120: Vec2,
+    axis_has_120: bool,
+    axis_pending: bool,
+    axis_wheel: bool,
     enter_serial: Option<u32>,
     cursor_icon: egui::CursorIcon,
     focused: bool,
@@ -213,6 +218,11 @@ impl State {
             mods: Modifiers::NONE,
             events: Vec::new(),
             pointer_pos: None,
+            axis_value: Vec2::ZERO,
+            axis_120: Vec2::ZERO,
+            axis_has_120: false,
+            axis_pending: false,
+            axis_wheel: false,
             enter_serial: None,
             cursor_icon: egui::CursorIcon::Default,
             focused: false,
@@ -369,6 +379,10 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
     );
 
     let mut mode = Mode::from_level(&app.settings.level);
+    if mode == Mode::Docked && !app.settings.docked {
+        // desencaixado: janela normal, sem reservar espaço
+        mode = Mode::Float;
+    }
     if fallback && mode == Mode::Docked {
         mode = Mode::Float;
     }

@@ -735,6 +735,17 @@ impl Editor {
         }
     }
 
+    pub fn caret(&self) -> (usize, usize) {
+        (self.caret.block, self.caret.offset)
+    }
+
+    pub fn set_caret(&mut self, block: usize, offset: usize) {
+        let block = block.min(self.doc.blocks.len().saturating_sub(1));
+        let offset = offset.min(self.doc.char_len(block));
+        self.caret = Caret { block, offset };
+        self.anchor = None;
+    }
+
     pub fn reset(&mut self, body: &str) {
         self.preedit.clear();
         self.doc = parse(body);
@@ -2333,7 +2344,7 @@ impl Editor {
                 .get(index)
                 .map(|(galley, origin, _)| {
                     galley
-                        .cursor_from_pos(pointer - *origin)
+                        .cursor_from_pos(clamp_to_galley(pointer - *origin, galley))
                         .index.0
                         .min(self.doc.char_len(index))
                 })
@@ -2377,7 +2388,7 @@ impl Editor {
                         if self.anchor.is_some() {
                             let (galley, origin, _) = &galleys[index];
                             let offset = galley
-                                .cursor_from_pos(pointer - *origin)
+                                .cursor_from_pos(clamp_to_galley(pointer - *origin, galley))
                                 .index.0
                                 .min(self.doc.char_len(index));
                             self.caret = Caret { block: index, offset };
@@ -2521,6 +2532,14 @@ impl Editor {
         }
         None
     }
+}
+
+fn clamp_to_galley(local: egui::Vec2, galley: &egui::Galley) -> egui::Vec2 {
+    let size = galley.size();
+    egui::vec2(
+        local.x.clamp(0.0, size.x.max(1.0)),
+        local.y.clamp(0.0, (size.y - 0.5).max(0.0)),
+    )
 }
 
 fn input_click_count(ui: &egui::Ui) -> u32 {

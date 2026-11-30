@@ -183,6 +183,15 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
                         modifiers: st.mods,
                     });
                 }
+                if pressed
+                    && st.mods.ctrl
+                    && matches!(sym.raw(), xkb::keysyms::KEY_v)
+                    && let Ok(mut clipboard) = arboard::Clipboard::new()
+                    && let Ok(text) = clipboard.get_text()
+                    && !text.is_empty()
+                {
+                    st.events.push(Event::Paste(text));
+                }
                 if pressed && !st.mods.ctrl && !st.mods.alt {
                     let text = xkb_state.key_get_utf8(xkb::Keycode::new(keycode));
                     if !text.is_empty() && !text.chars().all(|ch| ch.is_control()) {
@@ -259,26 +268,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 st.redraw = true;
             }
             wl_pointer::Event::Axis { axis, value, .. } => {
-                let delta = match axis {
-                    WEnum::Value(wl_pointer::Axis::VerticalScroll) => {
-                        Vec2::new(0.0, value as f32 / 15.0)
-                    }
-                    WEnum::Value(wl_pointer::Axis::HorizontalScroll) => {
-                        Vec2::new(value as f32 / 15.0, 0.0)
-                    }
-                    _ => Vec2::ZERO,
-                };
-                st.events.push(Event::MouseWheel {
-                    unit: MouseWheelUnit::Line,
-                    delta,
-                    phase: TouchPhase::Move,
-                    source: MouseWheelSource::Unknown,
-                    modifiers: st.mods,
-                });
+                if !st.axis_has_120 {
+                    let step = match axis {
+                        WEnum::Value(wl_pointer::Axis::VerticalScroll) => Vec2::new(0.0, value as f32 / 15.0),
+                        WEnum::Value(wl_pointer::Axis::HorizontalScroll) => Vec2::new(value as f32 / 15.0, 0.0),
+                        _ => Vec2::ZERO,
+                    };
+                    st.axis_value += step;
+                    st.axis_pending = true;
+                }
                 st.redraw = true;
             }
             wl_pointer::Event::AxisValue120 { axis, value120 } => {
-                let delta = match axis {
+                let step = match axis {
                     WEnum::Value(wl_pointer::Axis::VerticalScroll) => {
                         Vec2::new(0.0, value120 as f32 / 120.0)
                     }
@@ -287,25 +289,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                     }
                     _ => Vec2::ZERO,
                 };
-                st.events.push(Event::MouseWheel {
-                    unit: MouseWheelUnit::Line,
-                    delta,
-                    phase: TouchPhase::Move,
-                    source: MouseWheelSource::Wheel,
-                    modifiers: st.mods,
-                });
+                st.axis_120 += step;
+                st.axis_has_120 = true;
+                st.axis_pending = true;
+                st.redraw = true;
+            }
+            wl_pointer::Event::AxisSource { axis_source } => {
+                st.axis_wheel = matches!(axis_source, WEnum::Value(wl_pointer::AxisSource::Wheel));
                 st.redraw = true;
             }
             wl_pointer::Event::AxisStop { .. } => {
-                st.events.push(Event::MouseWheel {
-                    unit: MouseWheelUnit::Line,
-                    delta: Vec2::ZERO,
-                    phase: TouchPhase::End,
-                    source: MouseWheelSource::Wheel,
-                    modifiers: st.mods,
-                });
-                st.redraw = true;
+                flush_axis(st);
             }
+            wl_pointer::Event::Frame => flush_axis(st),
             _ => {}
         }
     }
@@ -355,6 +351,37 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for State {
             _ => {}
         }
     }
+}
+
+#[allow(dead_code)]
+fn flush_axis(st: &mut State) {
+    if !st.axis_pending {
+        return;
+    }
+    // Wayland manda positivo ao rolar para baixo; egui usa o oposto.
+    let delta = if st.axis_has_120 {
+        -st.axis_120
+    } else {
+        -st.axis_value
+    };
+    if delta != Vec2::ZERO {
+        st.events.push(Event::MouseWheel {
+            unit: if st.axis_has_120 || st.axis_wheel {
+                MouseWheelUnit::Line
+            } else {
+                MouseWheelUnit::Point
+            },
+            delta,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: st.mods,
+        });
+    }
+    st.axis_value = Vec2::ZERO;
+    st.axis_120 = Vec2::ZERO;
+    st.axis_has_120 = false;
+    st.axis_pending = false;
+    st.axis_wheel = false;
 }
 
 #[allow(dead_code)]
