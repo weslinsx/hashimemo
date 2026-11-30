@@ -24,6 +24,10 @@ struct Tracker;
 
 #[zbus::interface(name = "com.weslinsx.hashimemo.Tracker")]
 impl Tracker {
+    fn show(&self) {
+        crate::platform::request_show();
+    }
+
     fn active(&self, uuid: String, caption: String, class: String) {
         let info = WinInfo {
             uuid,
@@ -115,6 +119,31 @@ workspace.windowActivated.connect(send);
 send(workspace.activeWindow);
 "#;
     run_script(source, "hashimemo-tracker");
+}
+
+/// Pede à instância que já está rodando para aparecer.
+pub fn request_show() -> bool {
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return false;
+    };
+    runtime.block_on(async {
+        let Ok(connection) = zbus::Connection::session().await else {
+            return false;
+        };
+        connection
+            .call_method(
+                Some("com.weslinsx.hashimemo"),
+                "/Tracker",
+                Some("com.weslinsx.hashimemo.Tracker"),
+                "Show",
+                &(),
+            )
+            .await
+            .is_ok()
+    })
 }
 
 pub fn last_foreign() -> Option<WinInfo> {

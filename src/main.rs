@@ -2108,6 +2108,12 @@ impl App {
     fn logic_impl(&mut self, ctx: &egui::Context) {
         match platform::take_request() {
             1 => self.toggle_visibility(ctx),
+            3 => {
+                if !self.visible {
+                    self.visible = true;
+                    platform::show_window();
+                }
+            }
             2 => {
                 if self.closing.is_none() {
                     self.flush();
@@ -6916,6 +6922,13 @@ fn main() -> eframe::Result<()> {
             });
         }
     }
+    #[cfg(not(windows))]
+    if platform::second_instance() {
+        // já existe uma instância: ela é quem mostra a janela
+        linux_focus::request_show();
+        return Ok(());
+    }
+    #[cfg(windows)]
     if platform::second_instance() {
         return Ok(());
     }

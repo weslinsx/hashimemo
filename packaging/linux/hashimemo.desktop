@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=HashiMemo
-Comment=Notas em Markdown
-Exec=hashimemo-app
-Icon=hashimemo
-Terminal=false
-Categories=Utility;TextEditor;
-StartupWMClass=HashiMemo

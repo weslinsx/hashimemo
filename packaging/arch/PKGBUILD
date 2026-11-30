@@ -43,6 +43,5 @@ package() {
   install -Dm755 target/release/hashimemo "$pkgdir/usr/bin/hashimemo"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 assets/app-256.png "$pkgdir/usr/share/pixmaps/hashimemo.png"
-  install -Dm644 packaging/linux/hashimemo.desktop "$pkgdir/usr/share/applications/hashimemo.desktop"
   install -Dm644 packaging/linux/com.weslinsx.hashimemo.desktop "$pkgdir/usr/share/applications/com.weslinsx.hashimemo.desktop"
 }

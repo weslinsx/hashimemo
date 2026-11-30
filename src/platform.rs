@@ -1454,6 +1454,11 @@ pub fn request_toggle() {
     wake();
 }
 
+pub fn request_show() {
+    REQUEST.store(3, Ordering::SeqCst);
+    wake();
+}
+
 pub fn request_quit() {
     REQUEST.store(2, Ordering::SeqCst);
     wake();
