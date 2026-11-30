@@ -1077,7 +1077,9 @@ pub fn capture_active() -> Result<Capture, String> {
 
 #[cfg(not(windows))]
 pub fn capture_active() -> Result<Capture, String> {
-    let title = kwin_active_caption().unwrap_or_default();
+    // o KWin não expõe o título da janela ativa por D-Bus sem abrir o
+    // seletor interativo (queryWindowInfo) nem por protocolo Wayland
+    let title = String::new();
     let path = std::env::temp_dir().join(format!("hashimemo-captura-{}.png", std::process::id()));
     let status = std::process::Command::new("spectacle")
         .args(["-b", "-n", "-a", "-o"])
@@ -1101,18 +1103,6 @@ pub fn capture_active() -> Result<Capture, String> {
         pixels: image.into_raw(),
         title,
     })
-}
-
-#[cfg(not(windows))]
-fn kwin_active_caption() -> Option<String> {
-    let out = std::process::Command::new("qdbus6")
-        .args(["org.kde.KWin", "/KWin", "queryWindowInfo"])
-        .output()
-        .ok()?;
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .find_map(|line| line.strip_prefix("caption: ").map(|text| text.trim().to_string()))
-        .filter(|text| !text.is_empty())
 }
 
 // ---------------------------------------------------------------- appbar
@@ -1252,7 +1242,13 @@ pub fn build_tray(checked: bool) -> Option<TrayHandle> {
 
 #[cfg(not(windows))]
 pub fn build_tray(_checked: bool) -> Option<TrayHandle> {
-    crate::linux_tray::Tray::spawn().ok()
+    match crate::linux_tray::Tray::spawn() {
+        Ok(tray) => Some(tray),
+        Err(err) => {
+            eprintln!("HashiMemo: bandeja indisponível: {err}");
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------- controle (hotkey + tray)
