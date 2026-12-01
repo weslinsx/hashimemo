@@ -346,6 +346,9 @@ fn create_surface(
         Role::Xdg { xdg, top }
     };
 
+    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+        eprintln!("HashiMemo: criando superfície {mode:?}");
+    }
     st.surface = Some(Surf {
         wgpu,
         wl: wl.clone(),
@@ -370,6 +373,10 @@ fn create_surface(
     if mode == Mode::Float {
         // xdg não tem posição: pede ao KWin para encostar na direita
         crate::linux_focus::place_floating(RAIL_WIDTH as i32);
+    }
+    if mode == Mode::Bubble {
+        // sem região de input a superfície de tela cheia engole todo clique
+        update_input(st, &qh);
     }
     Ok(())
 }
@@ -493,9 +500,22 @@ pub fn run(mut app: crate::App) -> Result<(), String> {
         let mut visibility = None;
         while let Ok(cmd) = cmd_rx.try_recv() {
             match cmd {
-                platform::ShellCmd::Show => visibility = Some(true),
-                platform::ShellCmd::Hide => visibility = Some(false),
+                platform::ShellCmd::Show => {
+                    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                        eprintln!("HashiMemo: cmd Show");
+                    }
+                    visibility = Some(true);
+                }
+                platform::ShellCmd::Hide => {
+                    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                        eprintln!("HashiMemo: cmd Hide");
+                    }
+                    visibility = Some(false);
+                }
                 platform::ShellCmd::Level(level) => {
+                    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                        eprintln!("HashiMemo: cmd Level {level} (modo atual {mode:?})");
+                    }
                     let next = Mode::from_level(&level);
                     let next = if fallback && next == Mode::Docked {
                         Mode::Float

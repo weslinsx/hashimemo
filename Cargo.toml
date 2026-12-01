@@ -53,7 +53,7 @@ ksni = { version = "0.3", features = ["blocking"] }
 ashpd = { version = "0.14", features = ["global_shortcuts", "tokio"] }
 tokio = { version = "1", features = ["rt", "time"] }
 futures-util = { version = "0.3", features = ["sink"] }
-zbus = { version = "5", default-features = false, features = ["tokio"] }
+zbus = { version = "6", default-features = false, features = ["tokio"] }
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }

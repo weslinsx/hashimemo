@@ -664,6 +664,14 @@ impl App {
         }
         platform::hide_window();
         self.bubble = false;
+        // no Linux a bolha sempre volta para o rail docked: restaurar um nível
+        // anterior (ex.: max) criava uma janela maximizada por um frame
+        #[cfg(not(windows))]
+        let (level, docked) = {
+            let _ = self.bubble_prev.take();
+            ("docked".to_string(), true)
+        };
+        #[cfg(windows)]
         let (level, docked) = self
             .bubble_prev
             .take()
@@ -685,11 +693,17 @@ impl App {
         let monitor = self.settings.monitor;
         if level == "docked" && !docked {
             set_floating(true);
-            let (left, top, width, height) = platform::monitors()
-                .get(monitor)
-                .copied()
-                .unwrap_or((0, 0, 1920, 1080));
-            set_rect(left + width - 360, top, 360, height);
+            #[cfg(windows)]
+            {
+                let (left, top, width, height) = platform::monitors()
+                    .get(monitor)
+                    .copied()
+                    .unwrap_or((0, 0, 1920, 1080));
+                set_rect(left + width - 360, top, 360, height);
+            }
+            // no Linux a janela flutuante precisa ser recriada (o hide destruiu)
+            #[cfg(not(windows))]
+            apply_level("float", monitor);
         } else {
             apply_level(&level, monitor);
         }
@@ -2262,20 +2276,17 @@ impl App {
             if ctx.input(|input| input.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.exit_bubble(ctx);
-            } else if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-                // consome para o handler global não trocar de nível junto
-                ctx.input_mut(|input| {
-                    input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
-                });
-                if self.bubble_menu {
-                    self.close_bubble_menu(ctx);
-                } else {
-                    self.exit_bubble(ctx);
-                }
-                // não deixa cair no desenho do rail nesta passagem: desenharia
-                // o rail inteiro na superfície de tela cheia (a "piscada")
-                return;
             } else {
+                if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    // consome para o handler global não trocar de nível junto
+                    ctx.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+                    });
+                    // só fecha o menu; sem menu, Esc não faz nada na bolha
+                    if self.bubble_menu {
+                        self.close_bubble_menu(ctx);
+                    }
+                }
                 self.bubble_screen(root);
                 return;
             }

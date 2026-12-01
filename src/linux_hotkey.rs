@@ -4,21 +4,6 @@ use ashpd::desktop::CreateSessionOptions;
 use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, NewShortcut};
 use futures_util::{StreamExt, TryStreamExt};
 
-#[zbus::proxy(
-    interface = "org.freedesktop.portal.GlobalShortcuts",
-    default_service = "org.freedesktop.portal.Desktop",
-    default_path = "/org/freedesktop/portal/desktop"
-)]
-trait PortalShortcuts {
-    #[zbus(signal)]
-    fn activated(
-        session: zbus::zvariant::ObjectPath<'_>,
-        shortcut_id: String,
-        timestamp: u64,
-        options: std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
-    );
-}
-
 const ACTION: &str = "toggle";
 const FRIENDLY: &str = "Mostrar/ocultar HashiMemo";
 
@@ -37,12 +22,22 @@ pub fn start(spec: String) {
 }
 
 async fn portal(spec: &str) {
+    // tudo na mesma conexão: o portal entrega o sinal Activated direto para
+    // a conexão da sessão, então escutar em outra conexão nunca recebe nada
+    let connection = match zbus::Connection::session().await {
+        Ok(connection) => connection,
+        Err(err) => {
+            eprintln!("HashiMemo: barramento indisponível: {err}");
+            return;
+        }
+    };
     if let Ok(app_id) = "com.weslinsx.hashimemo".parse()
-        && let Err(err) = ashpd::register_host_app(app_id).await
+        && let Err(err) =
+            ashpd::register_host_app_with_connection(connection.clone(), app_id).await
     {
         eprintln!("HashiMemo: registro no portal falhou: {err}");
     }
-    let shortcuts = match GlobalShortcuts::new().await {
+    let shortcuts = match GlobalShortcuts::with_connection(connection.clone()).await {
         Ok(shortcuts) => shortcuts,
         Err(err) => {
             eprintln!("HashiMemo: portal GlobalShortcuts indisponível: {err}");
@@ -74,32 +69,33 @@ async fn portal(spec: &str) {
     }
     eprintln!("HashiMemo: atalho global registrado via portal");
 
-    let listener = match zbus::Connection::session().await {
-        Ok(listener) => listener,
-        Err(err) => {
-            eprintln!("HashiMemo: barramento indisponível: {err}");
-            return;
-        }
-    };
-    let proxy = match PortalShortcutsProxy::new(&listener).await {
-        Ok(proxy) => proxy,
-        Err(err) => {
-            eprintln!("HashiMemo: assinatura do portal falhou: {err}");
-            return;
-        }
-    };
-    let mut activated = match proxy.receive_activated().await {
-        Ok(activated) => activated,
-        Err(err) => {
-            eprintln!("HashiMemo: escuta do portal falhou: {err}");
-            return;
-        }
-    };
-    while let Some(signal) = activated.next().await {
-        let Ok(args) = signal.args() else {
-            continue;
+    let mut stream = zbus::MessageStream::from(&connection);
+    loop {
+        let Ok(Some(message)) = stream.try_next().await else {
+            break;
         };
-        if args.shortcut_id == ACTION {
+        if message.header().member().map(|name| name.as_str()) != Some("Activated") {
+            continue;
+        }
+        let parsed = message.body().deserialize::<(
+            zbus::zvariant::OwnedObjectPath,
+            String,
+            u64,
+            std::collections::HashMap<String, zbus::zvariant::OwnedValue>,
+        )>();
+        let shortcut_id = match parsed {
+            Ok((_, id, _, _)) => id,
+            Err(err) => {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: sinal do portal ilegível: {err}");
+                }
+                continue;
+            }
+        };
+        if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+            eprintln!("HashiMemo: portal ativou {shortcut_id:?}");
+        }
+        if shortcut_id == ACTION {
             crate::platform::request_toggle();
         }
     }

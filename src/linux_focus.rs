@@ -89,15 +89,9 @@ pub fn start() {
             return;
         };
         runtime.block_on(async {
-            let Ok(builder) = zbus::connection::Builder::session() else {
-                return;
-            };
-            let Ok(builder) = builder.name("com.weslinsx.hashimemo") else {
-                return;
-            };
-            let Ok(builder) = builder.serve_at("/Tracker", Tracker) else {
-                return;
-            };
+            let builder = zbus::connection::Builder::session()
+                .name("com.weslinsx.hashimemo")
+                .serve_at("/Tracker", Tracker);
             let Ok(connection) = builder.build().await else {
                 return;
             };
