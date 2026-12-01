@@ -5935,7 +5935,7 @@ impl App {
                         let rows = [
                             ("Mostrar/ocultar", self.settings.hotkey.clone()),
                             ("Voltar ao rail", "Esc".to_string()),
-                            ("Versão", env!("CARGO_PKG_VERSION").to_string()),
+                            ("Versão", format!("{} · build {}", env!("CARGO_PKG_VERSION"), env!("BUILD_STAMP"))),
                         ];
                         for (label, value) in rows {
                             ui.horizontal(|ui| {
@@ -7037,6 +7037,11 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
     platform::start_control();
+    eprintln!(
+        "HashiMemo: {} build {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("BUILD_STAMP")
+    );
     #[cfg(not(windows))]
     {
         linux_focus::start();

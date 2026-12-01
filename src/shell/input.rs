@@ -229,6 +229,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
                 surface_y,
                 ..
             } => {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: ponteiro entrou em {surface_x},{surface_y}");
+                }
                 st.enter_serial = Some(serial);
                 if let Some(cursor) = st.cursor.as_ref() {
                     cursor.set_shape(serial, super::cursor_shape(st.cursor_icon));
@@ -255,6 +258,9 @@ impl Dispatch<wl_pointer::WlPointer, ()> for State {
             wl_pointer::Event::Button {
                 button, state, ..
             } => {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: botão {:?} em {:?}", button, st.pointer_pos);
+                }
                 let Some(pos) = st.pointer_pos else {
                     return;
                 };

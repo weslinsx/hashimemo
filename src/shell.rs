@@ -849,6 +849,12 @@ unsafe impl Send for WaylandSurfaceH {}
 unsafe impl Sync for WaylandSurfaceH {}
 
 fn update_input(st: &mut State, qh: &QueueHandle<State>) {
+    if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+        eprintln!(
+            "HashiMemo: input rect={:?} extra={:?} grabbed={}",
+            st.bubble_rect, st.bubble_extra, st.bubble_grabbed
+        );
+    }
     let Some(surf) = st.surface.as_ref() else {
         return;
     };
@@ -866,8 +872,9 @@ fn update_input(st: &mut State, qh: &QueueHandle<State>) {
         }
     }
     surf.wl.set_input_region(Some(&region));
-    region.destroy();
+    // a região vale no commit; destruir depois dele (antes, o KWin ignora)
     surf.wl.commit();
+    region.destroy();
 }
 
 fn wake_pipe() -> Result<(OwnedFd, i32), String> {
@@ -1048,6 +1055,9 @@ impl Dispatch<wl_seat::WlSeat, ()> for State {
                 st.keyboard = Some(seat.get_keyboard(qh, ()));
             }
             if caps.contains(Capability::Pointer) && st.pointer.is_none() {
+                if std::env::var("HASHIMEMO_DEBUG_INPUT").is_ok() {
+                    eprintln!("HashiMemo: criando ponteiro");
+                }
                 let pointer = seat.get_pointer(qh, ());
                 if let Some(manager) = &st.cursor_manager {
                     st.cursor = Some(manager.get_pointer(&pointer, qh, ()));
