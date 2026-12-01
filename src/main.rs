@@ -7014,9 +7014,12 @@ fn main() -> eframe::Result<()> {
     }
     #[cfg(not(windows))]
     if platform::second_instance() {
-        // já existe uma instância: ela é quem mostra a janela
-        linux_focus::request_show();
-        return Ok(());
+        // já existe uma instância: ela é quem mostra a janela; se ela não
+        // responder (travada, sem D-Bus), segue e abre outra em vez de sair mudo
+        if linux_focus::request_show() {
+            return Ok(());
+        }
+        eprintln!("HashiMemo: instância anterior não respondeu; abrindo outra");
     }
     #[cfg(windows)]
     if platform::second_instance() {
