@@ -22,7 +22,7 @@ fn is_self(class: &str, caption: &str) -> bool {
 
 struct Tracker;
 
-#[zbus::interface(name = "com.weslinsx.hashimemo.Tracker")]
+#[zbus::interface(name = "com.wlx.hashimemo.Tracker")]
 impl Tracker {
     fn show(&self) {
         crate::platform::request_show();
@@ -90,7 +90,7 @@ pub fn start() {
         };
         runtime.block_on(async {
             let builder = zbus::connection::Builder::session()
-                .name("com.weslinsx.hashimemo")
+                .name("com.wlx.hashimemo")
                 .serve_at("/Tracker", Tracker);
             let Ok(connection) = builder.build().await else {
                 return;
@@ -106,7 +106,7 @@ fn install() {
     let source = r#"
 function send(w) {
     if (!w) return;
-    callDBus("com.weslinsx.hashimemo", "/Tracker", "com.weslinsx.hashimemo.Tracker", "Active",
+    callDBus("com.wlx.hashimemo", "/Tracker", "com.wlx.hashimemo.Tracker", "Active",
         String(w.internalId || ""), String(w.caption || ""), String(w.resourceClass || ""));
 }
 workspace.windowActivated.connect(send);
@@ -129,9 +129,9 @@ pub fn request_show() -> bool {
         };
         connection
             .call_method(
-                Some("com.weslinsx.hashimemo"),
+                Some("com.wlx.hashimemo"),
                 "/Tracker",
-                Some("com.weslinsx.hashimemo.Tracker"),
+                Some("com.wlx.hashimemo.Tracker"),
                 "Show",
                 &(),
             )

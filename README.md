@@ -83,7 +83,7 @@ qdbus6 org.kde.KWin /KWin reconfigure
 ## Primeiro uso
 
 - **Notas:** `%USERPROFILE%\HashiMemo\notes` no Windows, `~/HashiMemo/notes` no Linux.
-- **Configurações:** `%APPDATA%\com.weslinsx.hashimemo\settings.json` no Windows, `~/.config/com.weslinsx.hashimemo/settings.json` no Linux.
+- **Configurações:** `%APPDATA%\com.wlx.hashimemo\settings.json` no Windows, `~/.config/com.wlx.hashimemo/settings.json` no Linux.
 - O caminho das notas pode ser trocado em Configurações.
 
 ## CLI

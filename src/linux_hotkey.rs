@@ -31,7 +31,7 @@ async fn portal(spec: &str) {
             return;
         }
     };
-    if let Ok(app_id) = "com.weslinsx.hashimemo".parse()
+    if let Ok(app_id) = "com.wlx.hashimemo".parse()
         && let Err(err) =
             ashpd::register_host_app_with_connection(connection.clone(), app_id).await
     {

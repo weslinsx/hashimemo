@@ -17,6 +17,8 @@ pub fn notes_dir(settings: &Settings) -> PathBuf {
     PathBuf::from(home).join("HashiMemo").join("notes")
 }
 
+const CONFIG_DIR: &str = "com.wlx.hashimemo";
+
 pub fn config_file() -> PathBuf {
     let base = std::env::var("APPDATA")
         .or_else(|_| std::env::var("XDG_CONFIG_HOME"))
@@ -25,7 +27,13 @@ pub fn config_file() -> PathBuf {
             let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
             PathBuf::from(home).join(".config")
         });
-    base.join("com.weslinsx.hashimemo").join("settings.json")
+    let atual = base.join(CONFIG_DIR);
+    // migra a pasta da versão antiga (id com o nome do autor) para o id novo
+    let legado = base.join("com.weslinsx.hashimemo");
+    if !atual.exists() && legado.is_dir() {
+        let _ = std::fs::rename(&legado, &atual);
+    }
+    atual.join("settings.json")
 }
 
 #[derive(Clone, Serialize, Deserialize)]
