@@ -14,10 +14,17 @@ use animato::{Easing, Tween, Update};
 use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText};
 use notify::Watcher;
 use serde_yaml_ng::{Mapping, Value};
-use tray_icon::TrayIcon;
 
 mod markdown;
 mod platform;
+#[cfg(not(windows))]
+mod linux_tray;
+#[cfg(not(windows))]
+mod linux_hotkey;
+#[cfg(not(windows))]
+mod linux_focus;
+#[cfg(not(windows))]
+mod shell;
 mod settings;
 mod secure;
 mod store;
@@ -121,7 +128,7 @@ struct App {
     level_fade: Tween<f32>,
     list_at: Instant,
     kami: HashMap<(String, u32), egui::TextureHandle>,
-    tray: Option<TrayIcon>,
+    tray: Option<platform::TrayHandle>,
     visible: bool,
     sel: Option<(usize, usize)>,
     focus_search: bool,
@@ -179,6 +186,7 @@ struct App {
     bubble_menu: bool,
     bubble_menu_left: bool,
     bubble_menu_rect: Option<egui::Rect>,
+    bubble_menu_origin: Option<egui::Pos2>,
     bubble_menu_at: Instant,
     start_bubble: bool,
     closing: Option<Instant>,
@@ -386,6 +394,7 @@ impl App {
             bubble_menu: false,
             bubble_menu_left: false,
             bubble_menu_rect: None,
+            bubble_menu_origin: None,
             bubble_menu_at: Instant::now(),
             start_bubble,
             closing: None,
@@ -655,6 +664,14 @@ impl App {
         }
         platform::hide_window();
         self.bubble = false;
+        // no Linux a bolha sempre volta para o rail docked: restaurar um nível
+        // anterior (ex.: max) criava uma janela maximizada por um frame
+        #[cfg(not(windows))]
+        let (level, docked) = {
+            let _ = self.bubble_prev.take();
+            ("docked".to_string(), true)
+        };
+        #[cfg(windows)]
         let (level, docked) = self
             .bubble_prev
             .take()
@@ -676,11 +693,17 @@ impl App {
         let monitor = self.settings.monitor;
         if level == "docked" && !docked {
             set_floating(true);
-            let (left, top, width, height) = platform::monitors()
-                .get(monitor)
-                .copied()
-                .unwrap_or((0, 0, 1920, 1080));
-            set_rect(left + width - 360, top, 360, height);
+            #[cfg(windows)]
+            {
+                let (left, top, width, height) = platform::monitors()
+                    .get(monitor)
+                    .copied()
+                    .unwrap_or((0, 0, 1920, 1080));
+                set_rect(left + width - 360, top, 360, height);
+            }
+            // no Linux a janela flutuante precisa ser recriada (o hide destruiu)
+            #[cfg(not(windows))]
+            apply_level("float", monitor);
         } else {
             apply_level(&level, monitor);
         }
@@ -806,6 +829,8 @@ impl App {
         self.settings.docked = level == "docked" && docked;
         save_settings(&self.settings);
         if level == "docked" && !docked {
+            #[cfg(not(windows))]
+            apply_level("float", self.settings.monitor);
             release_appbar();
             set_floating(true);
             self.sync_taskbar(ctx);
@@ -1816,10 +1841,14 @@ impl App {
     }
 
     fn load_editor(&mut self) {
+        let caret = self.ed.as_ref().map(Editor::caret);
         let mut ed = self
             .draft
             .as_ref()
             .map(|draft| Editor::new(&draft.body));
+        if let (Some(editor), Some((block, offset))) = (ed.as_mut(), caret) {
+            editor.set_caret(block, offset);
+        }
         if let (Some(draft), Some(editor)) = (self.draft.as_mut(), ed.as_mut()) {
             draft.body = editor.markdown();
             self.saved = fingerprint(draft);
@@ -1990,6 +2019,23 @@ impl App {
 
 }
 
+fn bubble_menu_width(ctx: &egui::Context) -> f32 {
+    let font = FontId::proportional(fs(11.5));
+    let mut widest = 0.0_f32;
+    for label in [
+        "Restaurar",
+        "Resetar posição",
+        "Bloquear posição",
+        "Desbloquear posição",
+    ] {
+        let galley = ctx.fonts_mut(|fonts| {
+            fonts.layout_no_wrap(label.to_string(), font.clone(), ink())
+        });
+        widest = widest.max(galley.size().x);
+    }
+    (widest + 8.0 + 6.0 + 12.0).ceil().max(110.0)
+}
+
 fn fingerprint(note: &Note) -> String {
     format!(
         "{}|{}|{}|{}|{}",
@@ -2087,10 +2133,16 @@ fn relative(mtime: u64) -> String {
     }
 }
 
-impl eframe::App for App {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl App {
+    fn logic_impl(&mut self, ctx: &egui::Context) {
         match platform::take_request() {
             1 => self.toggle_visibility(ctx),
+            3 => {
+                if !self.visible {
+                    self.visible = true;
+                    platform::show_window();
+                }
+            }
             2 => {
                 if self.closing.is_none() {
                     self.flush();
@@ -2110,7 +2162,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui_impl(&mut self, root: &mut egui::Ui) {
         let ctx_owned = root.ctx().clone();
         let ctx = &ctx_owned;
         ctx.request_repaint_after(Duration::from_millis(400));
@@ -2164,6 +2216,9 @@ impl eframe::App for App {
             apply_level(&level, self.settings.monitor);
             platform::borderless();
             self.sync_taskbar(ctx);
+            if !cfg!(windows) {
+                platform::set_autostart(self.settings.autostart);
+            }
             self.apply_level_constraints(ctx, &level);
             if self.start_bubble {
                 self.start_bubble = false;
@@ -2221,13 +2276,17 @@ impl eframe::App for App {
             if ctx.input(|input| input.viewport().close_requested()) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
                 self.exit_bubble(ctx);
-            } else if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-                if self.bubble_menu {
-                    self.close_bubble_menu(ctx);
-                } else {
-                    self.exit_bubble(ctx);
-                }
             } else {
+                if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                    // consome para o handler global não trocar de nível junto
+                    ctx.input_mut(|input| {
+                        input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+                    });
+                    // só fecha o menu; sem menu, Esc não faz nada na bolha
+                    if self.bubble_menu {
+                        self.close_bubble_menu(ctx);
+                    }
+                }
                 self.bubble_screen(root);
                 return;
             }
@@ -2298,7 +2357,7 @@ impl eframe::App for App {
             self.search_open = true;
             self.focus_search = true;
         }
-        if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+        if !self.bubble && ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
             if self.pin_action.is_some() {
                 self.pin_action = None;
                 self.pin_input.clear();
@@ -2340,7 +2399,10 @@ impl eframe::App for App {
         if let Some(when) = self.fs_at {
             if when.elapsed() > Duration::from_millis(250) {
                 self.fs_at = None;
-                if !self.dirty() {
+                let editing = ctx.memory(|memory| {
+                    memory.has_focus(egui::Id::new("rich-editor"))
+                });
+                if !self.dirty() && !editing {
                     let previous = self.draft.as_ref().map(|draft| draft.id.clone());
                     self.refresh();
                     if let Some(id) = previous {
@@ -2743,10 +2805,29 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self) {
+    fn exit_cleanup(&mut self) {
         self.flush();
         save_settings(&self.settings);
         release_appbar();
+    }
+}
+
+#[cfg(windows)]
+impl eframe::App for App {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.logic_impl(ctx);
+    }
+
+    fn ui(&mut self, root: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.ui_impl(root);
+    }
+
+    fn clear_color(&self, visuals: &egui::Visuals) -> [f32; 4] {
+        App::clear_color(self, visuals)
+    }
+
+    fn on_exit(&mut self) {
+        self.exit_cleanup();
     }
 }
 
@@ -3545,17 +3626,34 @@ impl App {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(Color32::TRANSPARENT))
             .show(root, |ui| {
-                let rect = ui.max_rect();
-                let unit = 1.0_f32;
-                let response =
-                    ui.interact(rect, egui::Id::new("bubble"), egui::Sense::click_and_drag());
                 let ppp = ctx.pixels_per_point();
                 let size_px = (BUBBLE_SIZE as f32 * ppp).round() as i32;
                 self.bubble_px = size_px;
+                // no Linux a bolha vive numa superfície de tela cheia fixa em
+                // (0,0): o retângulo é o da bolha e o ponteiro já é absoluto
+                let absolute = cfg!(not(windows));
+                let rect = if absolute {
+                    egui::Rect::from_min_size(
+                        egui::pos2(
+                            self.bubble_pos.x / ppp,
+                            self.bubble_pos.y / ppp,
+                        ),
+                        egui::vec2(size_px as f32 / ppp, size_px as f32 / ppp),
+                    )
+                } else {
+                    ui.max_rect()
+                };
+                let unit = 1.0_f32;
+                let response =
+                    ui.interact(rect, egui::Id::new("bubble"), egui::Sense::click_and_drag());
                 let now = Instant::now();
-                let pointer = response
-                    .interact_pointer_pos()
-                    .map(|point| self.bubble_pos + point.to_vec2() * ppp);
+                let pointer = response.interact_pointer_pos().map(|point| {
+                    if absolute {
+                        egui::pos2(point.x * ppp, point.y * ppp)
+                    } else {
+                        self.bubble_pos + point.to_vec2() * ppp
+                    }
+                });
                 let locked = self.settings.bubble_locked;
 
                 let inside = ui
@@ -3578,11 +3676,12 @@ impl App {
                 if response.dragged() {
                     if let (Some(grab), Some(point)) = (self.bubble_drag, pointer) {
                         let (left, top, width, height) = bubble_area(point);
-                        let x = (point.x - grab.x).round().clamp(
+                        let (target_x, target_y) = (point.x - grab.x, point.y - grab.y);
+                        let x = target_x.round().clamp(
                             (left + BUBBLE_MARGIN) as f32,
                             (left + width - self.bubble_px - BUBBLE_MARGIN) as f32,
                         ) as i32;
-                        let y = (point.y - grab.y).round().clamp(
+                        let y = target_y.round().clamp(
                             (top + BUBBLE_MARGIN) as f32,
                             (top + height - self.bubble_px - BUBBLE_MARGIN) as f32,
                         ) as i32;
@@ -3646,7 +3745,7 @@ impl App {
                     self.bubble_menu_left = self.bubble_pos.x as i32 + (188.0 * ppp) as i32
                         > bubble_area(self.bubble_pos).0 + bubble_area(self.bubble_pos).2;
                     let menu_h = (118.0 * ppp).round() as i32;
-                    let menu_w = (188.0 * ppp).round() as i32;
+                    let menu_w = (bubble_menu_width(ctx) * ppp).round() as i32;
                     let (left, top, width, height) = bubble_area(self.bubble_pos);
                     let raw_x = self.bubble_pos.x.round() as i32
                         - if self.bubble_menu_left {
@@ -3654,7 +3753,18 @@ impl App {
                         } else {
                             0
                         };
-                    let x = raw_x.clamp(left, (left + width - menu_w).max(left));
+                    // no Linux a bolha continua visível: o menu abre ao lado dela
+                    let x = if cfg!(not(windows)) {
+                        let gap = (4.0 * ppp) as i32;
+                        let bubble_x = self.bubble_pos.x.round() as i32;
+                        if self.bubble_menu_left {
+                            (bubble_x - menu_w - gap).max(left)
+                        } else {
+                            (bubble_x + size_px + gap).min((left + width - menu_w).max(left))
+                        }
+                    } else {
+                        raw_x.clamp(left, (left + width - menu_w).max(left))
+                    };
                     let y = (self.bubble_pos.y.round() as i32)
                         .clamp(top, (top + height - menu_h).max(top));
                     ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::vec2(
@@ -3669,6 +3779,7 @@ impl App {
                         menu_w as f32 / ppp,
                         menu_h as f32 / ppp,
                     )));
+                    self.bubble_menu_origin = Some(egui::pos2(x as f32, y as f32));
                     set_rect(x, y, menu_w, menu_h);
                     platform::clip_bubble(0);
                     platform::borderless();
@@ -3919,7 +4030,10 @@ impl App {
                 }
 
                 if self.bubble_menu {
-                    let menu_pos = rect.left_top();
+                    let menu_pos = match (absolute, self.bubble_menu_origin) {
+                        (true, Some(origin)) => egui::pos2(origin.x / ppp, origin.y / ppp),
+                        _ => rect.left_top(),
+                    };
                     let mut choose = 0u8;
                     let t = (self.bubble_menu_at.elapsed().as_secs_f32() / 0.14).min(1.0);
                     let eased = 1.0 - (1.0 - t).powi(3);
@@ -3931,7 +4045,11 @@ impl App {
                         .fixed_pos(menu_pos + egui::vec2(0.0, (1.0 - eased) * 5.0))
                         .show(ctx, |ui| {
                             ui.set_opacity(eased);
-                            ui.set_clip_rect(rect);
+                            ui.set_clip_rect(if absolute {
+                                ui.ctx().content_rect()
+                            } else {
+                                rect
+                            });
                             egui::Frame::new()
                                 .fill(mantle())
                                 .stroke(egui::Stroke::new(
@@ -3945,10 +4063,17 @@ impl App {
                                     spread: 0,
                                     color: Color32::from_black_alpha(140),
                                 })
-                                .inner_margin(egui::Margin::symmetric(8, 8))
+                                .inner_margin(egui::Margin::symmetric(6, 6))
                                 .show(ui, |ui| {
-                                    ui.set_width(rect.width() - 16.0);
-                                    let menu_width = rect.width() - 18.0;
+                                    // no Linux a janela é a tela inteira, então a
+                                    // largura do menu vem do tamanho pedido (188)
+                                    let menu_box = if absolute {
+                                        bubble_menu_width(ctx)
+                                    } else {
+                                        rect.width()
+                                    };
+                                    ui.set_width(menu_box - 12.0);
+                                    let menu_width = menu_box - 12.0;
                                     let item = |ui: &mut egui::Ui,
                                                 label: &str,
                                                 danger: bool|
@@ -4081,6 +4206,7 @@ impl App {
         }
         self.bubble_menu = false;
         self.bubble_menu_rect = None;
+        self.bubble_menu_origin = None;
         let ppp = ctx.pixels_per_point();
         platform::borderless();
         platform::reset_menu_poll();
@@ -5496,28 +5622,39 @@ impl App {
                         } else {
                             "Bolinha (Kami)"
                         };
-                        egui::ComboBox::from_id_salt("minimize")
-                            .width(width)
-                            .selected_text(label)
-                            .show_ui(ui, |ui| {
-                                if ui
-                                    .selectable_value(
-                                        &mut self.settings.minimize_mode,
-                                        "bubble".to_string(),
-                                        "Bolinha (Kami)",
-                                    )
-                                    .changed()
-                                    || ui
+                        if true {
+                            egui::ComboBox::from_id_salt("minimize")
+                                .width(width)
+                                .selected_text(label)
+                                .show_ui(ui, |ui| {
+                                    if ui
                                         .selectable_value(
                                             &mut self.settings.minimize_mode,
-                                            "hide".to_string(),
-                                            "Só ocultar",
+                                            "bubble".to_string(),
+                                            "Bolinha (Kami)",
                                         )
                                         .changed()
-                                {
-                                    save_settings(&self.settings);
-                                }
-                            });
+                                        || ui
+                                            .selectable_value(
+                                                &mut self.settings.minimize_mode,
+                                                "hide".to_string(),
+                                                "Só ocultar",
+                                            )
+                                            .changed()
+                                    {
+                                        save_settings(&self.settings);
+                                    }
+                                });
+                        } else if platform::layer_fallback() {
+                            ui.label(RichText::new(label).size(fs(12.0)).color(subtext()));
+                            ui.label(
+                                RichText::new(
+                                    "Sem layer-shell neste compositor: a janela fica solta, sem reservar espaço.",
+                                )
+                                .size(fs(10.0))
+                                .color(peach()),
+                            );
+                        }
                         ui.add_space(4.0);
 
                         if ui
@@ -5798,7 +5935,7 @@ impl App {
                         let rows = [
                             ("Mostrar/ocultar", self.settings.hotkey.clone()),
                             ("Voltar ao rail", "Esc".to_string()),
-                            ("Versão", env!("CARGO_PKG_VERSION").to_string()),
+                            ("Versão", format!("{} · build {}", env!("CARGO_PKG_VERSION"), env!("BUILD_STAMP"))),
                         ];
                         for (label, value) in rows {
                             ui.horizontal(|ui| {
@@ -6700,7 +6837,11 @@ fn preview_text(body: &str) -> String {
 }
 
 fn configure(cc: &eframe::CreationContext<'_>) {
-    apply_visuals(&cc.egui_ctx);
+    configure_ctx(&cc.egui_ctx);
+}
+
+fn configure_ctx(egui_ctx: &egui::Context) {
+    apply_visuals(egui_ctx);
 
     let mut fonts = egui::FontDefinitions::default();
     if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
@@ -6725,6 +6866,89 @@ fn configure(cc: &eframe::CreationContext<'_>) {
             .font_data
             .insert("segoe-emoji".into(), egui::FontData::from_owned(bytes).into());
     }
+    #[cfg(not(windows))]
+    {
+        // sem a familia "bold" os titulos saem como quadrados
+        let candidates = [
+            "/usr/share/fonts/noto/NotoSans-Bold.ttf",
+            "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf",
+            "/usr/share/fonts/liberation/LiberationSans-Bold.ttf",
+            "/usr/share/fonts/cantarell/Cantarell-Bold.otf",
+        ];
+        for path in candidates {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts
+                    .font_data
+                    .insert("linux-bold".into(), egui::FontData::from_owned(bytes).into());
+                fonts.families.insert(
+                    egui::FontFamily::Name("bold".into()),
+                    vec!["linux-bold".into()],
+                );
+                break;
+            }
+        }
+        if !fonts
+            .families
+            .contains_key(&egui::FontFamily::Name("bold".into()))
+        {
+            let proportional = fonts
+                .families
+                .get(&egui::FontFamily::Proportional)
+                .cloned()
+                .unwrap_or_default();
+            fonts
+                .families
+                .insert(egui::FontFamily::Name("bold".into()), proportional);
+        }
+        // emoji colorido: as fontes embutidas do egui são monocromáticas
+        for path in [
+            "/usr/share/fonts/noto/NotoColorEmoji.ttf",
+            "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                fonts.font_data.insert(
+                    "linux-emoji".into(),
+                    egui::FontData::from_owned(bytes).into(),
+                );
+                for family in [
+                    egui::FontFamily::Proportional,
+                    egui::FontFamily::Monospace,
+                    egui::FontFamily::Name("bold".into()),
+                ] {
+                    if let Some(list) = fonts.families.get_mut(&family) {
+                        list.insert(1, "linux-emoji".into());
+                    }
+                }
+                break;
+            }
+        }
+        // setas, caixas de marcar, travessões: as fontes padrão do egui não têm
+        for (path, name) in [
+            ("/usr/share/fonts/noto/NotoSansSymbols2-Regular.ttf", "linux-symbols2"),
+            ("/usr/share/fonts/noto/NotoSansSymbols-Regular.ttf", "linux-symbols"),
+            ("/usr/share/fonts/TTF/DejaVuSans.ttf", "linux-dejavu"),
+            ("/usr/share/fonts/truetype/ttf-dejavu/DejaVuSans.ttf", "linux-dejavu"),
+        ] {
+            if let Ok(bytes) = std::fs::read(path) {
+                if fonts.font_data.contains_key(name) {
+                    continue;
+                }
+                fonts.font_data.insert(
+                    name.into(),
+                    egui::FontData::from_owned(bytes).into(),
+                );
+                for family in [
+                    egui::FontFamily::Proportional,
+                    egui::FontFamily::Monospace,
+                    egui::FontFamily::Name("bold".into()),
+                ] {
+                    if let Some(list) = fonts.families.get_mut(&family) {
+                        list.push(name.into());
+                    }
+                }
+            }
+        }
+    }
     // emoji em qualquer familia (inclusive negrito/titulos)
     let emoji: Vec<String> = ["NotoEmoji-Regular", "emoji-icon-font", "segoe-emoji"]
         .iter()
@@ -6745,9 +6969,9 @@ fn configure(cc: &eframe::CreationContext<'_>) {
             }
         }
     }
-    cc.egui_ctx.set_fonts(fonts);
+    egui_ctx.set_fonts(fonts);
 
-    apply_style(&cc.egui_ctx, 100);
+    apply_style(egui_ctx, 100);
 }
 
 fn apply_style(ctx: &egui::Context, percent: u16) {
@@ -6799,42 +7023,71 @@ fn main() -> eframe::Result<()> {
             });
         }
     }
+    #[cfg(not(windows))]
+    if platform::second_instance() {
+        // já existe uma instância: ela é quem mostra a janela; se ela não
+        // responder (travada, sem D-Bus), segue e abre outra em vez de sair mudo
+        if linux_focus::request_show() {
+            return Ok(());
+        }
+        eprintln!("HashiMemo: instância anterior não respondeu; abrindo outra");
+    }
+    #[cfg(windows)]
     if platform::second_instance() {
         return Ok(());
     }
-    let icon = image::load_from_memory(include_bytes!("../assets/app-256.png"))
-        .map(|image| image.to_rgba8())
-        .ok()
-        .map(|rgba| egui::IconData {
-            width: rgba.width(),
-            height: rgba.height(),
-            rgba: rgba.into_raw(),
-        });
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([360.0, 900.0])
-        .with_min_inner_size([320.0, 480.0])
-        .with_decorations(false)
-        .with_always_on_top()
-        .with_transparent(true)
-        .with_resizable(true)
-        .with_title("HashiMemoNative");
-    if let Some(icon) = icon {
-        viewport = viewport.with_icon(icon);
-    }
-    let options = eframe::NativeOptions {
-        viewport,
-        ..Default::default()
-    };
     platform::start_control();
-    eframe::run_native(
-        "HashiMemo",
-        options,
-        Box::new(|cc| {
-            configure(cc);
-            platform::set_context(cc.egui_ctx.clone());
-            Ok(Box::new(App::new()))
-        }),
-    )
+    eprintln!(
+        "HashiMemo: {} build {}",
+        env!("CARGO_PKG_VERSION"),
+        env!("BUILD_STAMP")
+    );
+    #[cfg(not(windows))]
+    {
+        linux_focus::start();
+        match shell::run(App::new()) {
+            Ok(()) => return Ok(()),
+            Err(err) => {
+                eprintln!("HashiMemo: {err}");
+                std::process::exit(1);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        let icon = image::load_from_memory(include_bytes!("../assets/app-256.png"))
+            .map(|image| image.to_rgba8())
+            .ok()
+            .map(|rgba| egui::IconData {
+                width: rgba.width(),
+                height: rgba.height(),
+                rgba: rgba.into_raw(),
+            });
+        let mut viewport = egui::ViewportBuilder::default()
+            .with_inner_size([360.0, 900.0])
+            .with_min_inner_size([320.0, 480.0])
+            .with_decorations(false)
+            .with_always_on_top()
+            .with_transparent(true)
+            .with_resizable(true)
+            .with_title("HashiMemoNative");
+        if let Some(icon) = icon {
+            viewport = viewport.with_icon(icon);
+        }
+        let options = eframe::NativeOptions {
+            viewport,
+            ..Default::default()
+        };
+        eframe::run_native(
+            "HashiMemo",
+            options,
+            Box::new(|cc| {
+                configure(cc);
+                platform::set_context(cc.egui_ctx.clone());
+                Ok(Box::new(App::new()))
+            }),
+        )
+    }
 }
 
 #[cfg(test)]

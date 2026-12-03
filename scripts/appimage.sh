@@ -18,15 +18,8 @@ cp assets/app-256.png "$APPDIR/hashimemo.png"
 chmod +x "$APPDIR/usr/bin/hashimemo-app"
 ln -sf usr/bin/hashimemo-app "$APPDIR/AppRun"
 
-cat > "$APPDIR/hashimemo.desktop" <<EOF
-[Desktop Entry]
-Name=HashiMemo
-Exec=hashimemo-app
-Icon=hashimemo
-Type=Application
-Terminal=false
-Categories=Utility;TextEditor;
-EOF
+cp packaging/linux/com.wlx.hashimemo.desktop "$APPDIR/com.wlx.hashimemo.desktop"
+cp packaging/linux/com.wlx.hashimemo.desktop "$APPDIR/hashimemo.desktop"
 
 ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 VERSION="$VERSION" \
   "$TOOL" "$APPDIR" "release/HashiMemo-${VERSION}-x86_64.AppImage"

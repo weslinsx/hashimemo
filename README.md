@@ -68,12 +68,22 @@ chmod +x HashiMemo-0.1.0-x86_64.AppImage
 ./HashiMemo-0.1.0-x86_64.AppImage
 ```
 
-A integração de bandeja e atalho global no Linux chega nas próximas versões; nesta, janela, editor, notas e atalhos do app funcionam.
+No Linux o app é Wayland nativo: no modo *docked* o rail mora numa `zwlr_layer_shell_v1` e reserva 360 px na borda direita (as janelas maximizadas param antes dele); nos modos *flutuante*, *maximizado* e *foco* vira uma janela xdg normal. Bandeja na área de notificação (StatusNotifierItem por D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez), captura da janela ativa pelo `spectacle` e entrada por `text-input-v3` (IME). Sem layer-shell no compositor, o rail cai para janela normal e avisa nas configurações. A bolha Kami é exclusiva do Windows.
+
+### KDE Plasma com tiling
+
+Apps de tiling, como o Polonium, tratam a janela como qualquer outra. Para o HashiMemo não ser tiled, adicione `[Hh]ashi[Mm]emo` em *IgnoreWindowClasses*:
+
+```sh
+kwriteconfig6 --file kwinrc --group Script-polonium --key IgnoreWindowClasses \
+  "$(kreadconfig6 --file kwinrc --group Script-polonium --key IgnoreWindowClasses), [Hh]ashi[Mm]emo"
+qdbus6 org.kde.KWin /KWin reconfigure
+```
 
 ## Primeiro uso
 
 - **Notas:** `%USERPROFILE%\HashiMemo\notes` no Windows, `~/HashiMemo/notes` no Linux.
-- **Configurações:** `%APPDATA%\com.weslinsx.hashimemo\settings.json` no Windows, `~/.config/com.weslinsx.hashimemo/settings.json` no Linux.
+- **Configurações:** `%APPDATA%\com.wlx.hashimemo\settings.json` no Windows, `~/.config/com.wlx.hashimemo/settings.json` no Linux.
 - O caminho das notas pode ser trocado em Configurações.
 
 ## CLI

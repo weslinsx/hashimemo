@@ -1,6 +1,6 @@
 //! Índice da plataforma: janela Win32 (dock/foco/topmost), bandeja e thread de controle
 //! (hotkey global + menu do tray), que funciona mesmo com a janela oculta.
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering};
 use std::time::Duration;
 
 static TASKBAR_GEN: AtomicU64 = AtomicU64::new(0);
@@ -9,8 +9,15 @@ static HOTKEY_VK: AtomicU32 = AtomicU32::new('N' as u32);
 static HOTKEY_DIRTY: AtomicBool = AtomicBool::new(false);
 static CAPTURING: AtomicBool = AtomicBool::new(false);
 static LAST_FOREIGN: std::sync::Mutex<Option<i64>> = std::sync::Mutex::new(None);
+#[cfg(windows)]
 use tray_icon::menu::{CheckMenuItem, Menu, MenuItem};
+#[cfg(windows)]
 use tray_icon::{TrayIcon, TrayIconBuilder};
+
+#[cfg(windows)]
+pub type TrayHandle = TrayIcon;
+#[cfg(not(windows))]
+pub type TrayHandle = crate::linux_tray::Tray;
 
 // ---------------------------------------------------------------- janela
 
@@ -149,8 +156,23 @@ pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
 }
 
 #[cfg(not(windows))]
+static OUTPUTS: std::sync::Mutex<Vec<(i32, i32, i32, i32)>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(not(windows))]
+pub fn set_outputs(list: Vec<(i32, i32, i32, i32)>) {
+    if let Ok(mut slot) = OUTPUTS.lock() {
+        *slot = list;
+    }
+}
+
+#[cfg(not(windows))]
 pub fn monitors() -> Vec<(i32, i32, i32, i32)> {
-    vec![(0, 0, 1920, 1080)]
+    let list = OUTPUTS.lock().map(|list| list.clone()).unwrap_or_default();
+    if list.is_empty() {
+        vec![(0, 0, 1920, 1080)]
+    } else {
+        list
+    }
 }
 
 #[cfg(windows)]
@@ -230,7 +252,9 @@ pub fn apply_level(level: &str, monitor: usize) {
 }
 
 #[cfg(not(windows))]
-pub fn apply_level(_level: &str, _monitor: usize) {}
+pub fn apply_level(level: &str, _monitor: usize) {
+    shell_cmd(ShellCmd::Level(level.to_string()));
+}
 
 #[cfg(windows)]
 pub fn focus_size(monitor: usize) -> (u32, u32) {
@@ -244,8 +268,14 @@ pub fn focus_size(monitor: usize) -> (u32, u32) {
 }
 
 #[cfg(not(windows))]
-pub fn focus_size(_monitor: usize) -> (u32, u32) {
-    (1280, 720)
+pub fn focus_size(monitor: usize) -> (u32, u32) {
+    let list = monitors();
+    let (_, _, width, height) = list
+        .get(monitor)
+        .copied()
+        .or_else(|| list.first().copied())
+        .unwrap_or((0, 0, 1920, 1080));
+    ((width as f32 * 0.7) as u32, (height as f32 * 0.7) as u32)
 }
 
 #[cfg(windows)]
@@ -434,7 +464,10 @@ pub fn set_rect(x: i32, y: i32, w: i32, h: i32) {
 }
 
 #[cfg(not(windows))]
-pub fn set_rect(_x: i32, _y: i32, _w: i32, _h: i32) {}
+pub fn set_rect(x: i32, y: i32, w: i32, h: i32) {
+    // no Wayland só a bolha se move/redimensiona (margens e tamanho do layer surface)
+    shell_cmd(ShellCmd::BubbleRect { x, y, w, h });
+}
 
 /// Recorta a primeira linha da janela, onde o DWM desenha a borda de 1 px.
 #[cfg(windows)]
@@ -508,7 +541,10 @@ pub fn enter_bubble(_x: Option<i32>, _y: Option<i32>, size: i32) {
 }
 
 #[cfg(not(windows))]
-pub fn enter_bubble(_x: Option<i32>, _y: Option<i32>, _size: i32) {}
+pub fn enter_bubble(x: Option<i32>, y: Option<i32>, _size: i32) {
+    let (x, y) = (x.unwrap_or(0), y.unwrap_or(0));
+    shell_cmd(ShellCmd::Bubble { x, y });
+}
 
 #[cfg(windows)]
 pub fn clip_bubble(size: i32) {
@@ -537,7 +573,9 @@ pub fn leave_bubble() {
 }
 
 #[cfg(not(windows))]
-pub fn leave_bubble() {}
+pub fn leave_bubble() {
+    // a superfície da bolha já é destruída em hide_window
+}
 
 #[cfg(windows)]
 pub fn borderless() {
@@ -1047,7 +1085,51 @@ pub fn capture_active() -> Result<Capture, String> {
 
 #[cfg(not(windows))]
 pub fn capture_active() -> Result<Capture, String> {
-    Err("captura disponível apenas no Windows".into())
+    // a janela ativa agora é o HashiMemo; a captura precisa ser da última
+    // janela estrangeira, então ela é trazida ao foco e devolvida depois
+    let own = crate::linux_focus::current_uuid();
+    let target = crate::linux_focus::last_foreign();
+    let mut restore = false;
+    if let Some(info) = target.as_ref() {
+        crate::linux_focus::activate(&info.uuid);
+        restore = crate::linux_focus::wait_active(&info.uuid, 1200);
+    }
+    let shot = grab_active_window();
+    if restore
+        && let Some(uuid) = own
+    {
+        crate::linux_focus::activate(&uuid);
+    }
+    let title = target.map(|info| info.caption).unwrap_or_default();
+    let (width, height, pixels) = shot?;
+    Ok(Capture {
+        width,
+        height,
+        pixels,
+        title,
+    })
+}
+
+#[cfg(not(windows))]
+fn grab_active_window() -> Result<(u32, u32, Vec<u8>), String> {
+    let path = std::env::temp_dir().join(format!("hashimemo-captura-{}.png", std::process::id()));
+    let status = std::process::Command::new("spectacle")
+        .args(["-b", "-n", "-a", "-o"])
+        .arg(&path)
+        .status()
+        .map_err(|err| format!("spectacle não encontrado: {err}"))?;
+    let bytes = std::fs::read(&path).map_err(|_| {
+        if status.success() {
+            "captura vazia".to_string()
+        } else {
+            "captura cancelada".to_string()
+        }
+    });
+    let _ = std::fs::remove_file(&path);
+    let image = image::load_from_memory(&bytes?)
+        .map_err(|err| format!("captura ilegível: {err}"))?
+        .to_rgba8();
+    Ok((image.width(), image.height(), image.into_raw()))
 }
 
 // ---------------------------------------------------------------- appbar
@@ -1164,7 +1246,8 @@ pub fn release_appbar() {}
 
 // ---------------------------------------------------------------- bandeja
 
-pub fn build_tray(checked: bool) -> Option<TrayIcon> {
+#[cfg(windows)]
+pub fn build_tray(checked: bool) -> Option<TrayHandle> {
     let image = image::load_from_memory(include_bytes!("../assets/tray.png"))
         .ok()?
         .to_rgba8();
@@ -1182,6 +1265,17 @@ pub fn build_tray(checked: bool) -> Option<TrayIcon> {
         .with_icon(icon)
         .build()
         .ok()
+}
+
+#[cfg(not(windows))]
+pub fn build_tray(_checked: bool) -> Option<TrayHandle> {
+    match crate::linux_tray::Tray::spawn() {
+        Ok(tray) => Some(tray),
+        Err(err) => {
+            eprintln!("HashiMemo: bandeja indisponível: {err}");
+            None
+        }
+    }
 }
 
 // ---------------------------------------------------------------- controle (hotkey + tray)
@@ -1273,7 +1367,7 @@ pub fn window_visible() -> bool {
 
 #[cfg(not(windows))]
 pub fn window_visible() -> bool {
-    true
+    WINDOW_VISIBLE.load(Ordering::SeqCst)
 }
 
 pub fn set_context(ctx: egui::Context) {
@@ -1300,10 +1394,78 @@ fn wake() {
             }
         }
     }
+    #[cfg(not(windows))]
+    {
+        let fd = WAKE_FD.load(Ordering::SeqCst);
+        if fd >= 0 {
+            let byte = 1u8;
+            unsafe {
+                libc::write(fd, &byte as *const u8 as *const libc::c_void, 1);
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+static WAKE_FD: AtomicI32 = AtomicI32::new(-1);
+
+#[cfg(not(windows))]
+pub fn set_wake_fd(fd: i32) {
+    WAKE_FD.store(fd, Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+#[derive(Debug)]
+pub enum ShellCmd {
+    Show,
+    Hide,
+    Level(String),
+    Bubble { x: i32, y: i32 },
+    BubbleRect { x: i32, y: i32, w: i32, h: i32 },
+    Quit,
+}
+
+#[cfg(not(windows))]
+static SHELL_TX: std::sync::Mutex<Option<std::sync::mpsc::Sender<ShellCmd>>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(not(windows))]
+pub fn set_shell_tx(tx: std::sync::mpsc::Sender<ShellCmd>) {
+    if let Ok(mut slot) = SHELL_TX.lock() {
+        *slot = Some(tx);
+    }
+}
+
+#[cfg(not(windows))]
+fn shell_cmd(cmd: ShellCmd) {
+    if let Ok(slot) = SHELL_TX.lock()
+        && let Some(tx) = slot.as_ref()
+    {
+        let _ = tx.send(cmd);
+    }
+    wake();
+}
+
+#[cfg(not(windows))]
+static LAYER_FALLBACK: AtomicBool = AtomicBool::new(false);
+
+#[cfg(not(windows))]
+pub fn set_layer_fallback(value: bool) {
+    LAYER_FALLBACK.store(value, Ordering::SeqCst);
+}
+
+#[cfg(not(windows))]
+pub fn layer_fallback() -> bool {
+    LAYER_FALLBACK.load(Ordering::SeqCst)
 }
 
 pub fn request_toggle() {
     REQUEST.store(1, Ordering::SeqCst);
+    wake();
+}
+
+pub fn request_show() {
+    REQUEST.store(3, Ordering::SeqCst);
     wake();
 }
 
@@ -1344,7 +1506,13 @@ pub fn hide_window() {    use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE,
 }
 
 #[cfg(not(windows))]
-pub fn hide_window() {}
+static WINDOW_VISIBLE: AtomicBool = AtomicBool::new(true);
+
+#[cfg(not(windows))]
+pub fn hide_window() {
+    WINDOW_VISIBLE.store(false, Ordering::SeqCst);
+    shell_cmd(ShellCmd::Hide);
+}
 
 #[cfg(windows)]
 pub fn show_window() {
@@ -1362,7 +1530,10 @@ pub fn show_window() {
 }
 
 #[cfg(not(windows))]
-pub fn show_window() {}
+pub fn show_window() {
+    WINDOW_VISIBLE.store(true, Ordering::SeqCst);
+    shell_cmd(ShellCmd::Show);
+}
 
 #[cfg(windows)]
 fn reset_window() {
@@ -1472,7 +1643,30 @@ pub fn set_autostart(enable: bool) {
 }
 
 #[cfg(not(windows))]
-pub fn set_autostart(_enable: bool) {}
+pub fn set_autostart(enable: bool) {
+    let base = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            let home = std::env::var("HOME").unwrap_or_else(|_| ".".into());
+            std::path::PathBuf::from(home).join(".config")
+        });
+    let path = base.join("autostart").join("hashimemo.desktop");
+    if !enable {
+        let _ = std::fs::remove_file(path);
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let entry = format!(
+        "[Desktop Entry]\nType=Application\nName=HashiMemo\nComment=Notas em Markdown\nExec={}\nIcon=hashimemo\nTerminal=false\nX-GNOME-Autostart-enabled=true\n",
+        exe.display()
+    );
+    let _ = std::fs::write(path, entry);
+}
 
 
 // ---------------------------------------------------------------- menu da bolha
@@ -1632,7 +1826,9 @@ pub fn start_control() {
 }
 
 #[cfg(not(windows))]
-pub fn start_control() {}
+pub fn start_control() {
+    crate::linux_hotkey::start(crate::settings::load_settings().hotkey);
+}
 
 // ---------------------------------------------------------------- instância única
 
@@ -1667,5 +1863,18 @@ pub fn second_instance() -> bool {
 
 #[cfg(not(windows))]
 pub fn second_instance() -> bool {
-    false
+    use std::fs::OpenOptions;
+    let dir = std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp".into());
+    let path = std::path::PathBuf::from(dir).join("hashimemo.lock");
+    let Ok(file) = OpenOptions::new().create(true).write(true).open(path) else {
+        return false;
+    };
+    match file.try_lock() {
+        // mantém o descritor aberto pelo resto da vida do processo
+        Ok(()) => {
+            std::mem::forget(file);
+            false
+        }
+        Err(_) => true,
+    }
 }

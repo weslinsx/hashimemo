@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=HashiMemo
+GenericName=Notas em Markdown
+Comment=Notas em Markdown com grupos, lembretes e editor por blocos
+Exec=hashimemo-app
+Icon=hashimemo
+Terminal=false
+Categories=Office;
+MimeType=text/markdown;text/x-markdown;text/plain;
+Keywords=notas;notes;markdown;hashi;
+StartupNotify=true
+StartupWMClass=HashiMemo
