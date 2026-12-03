@@ -546,10 +546,6 @@ impl App {
     }
 
     fn enter_bubble(&mut self, ctx: &egui::Context) {
-        #[cfg(target_os = "android")]
-        {
-            return;
-        }
         if self.bubble || self.bubble_wait.is_some() {
             return;
         }
@@ -2189,26 +2185,14 @@ impl App {
         let screen = ctx.input(|i| i.viewport_rect());
         let safe = crate::platform::safe_rect(screen, ctx.pixels_per_point());
         let bg = ctx.layer_painter(egui::LayerId::background());
-        let top = Color32::from_rgb(24, 24, 37);
-        let bottom = Color32::from_rgb(15, 15, 24);
-        let mut mesh = egui::Mesh::default();
-        mesh.colored_vertex(screen.left_top(), top);
-        mesh.colored_vertex(screen.right_top(), top);
-        mesh.colored_vertex(screen.left_bottom(), bottom);
-        mesh.colored_vertex(screen.right_bottom(), bottom);
-        mesh.add_triangle(0, 1, 2);
-        mesh.add_triangle(1, 3, 2);
-        bg.add(egui::Shape::mesh(mesh));
-        bg.circle_filled(
-            egui::pos2(screen.center().x, screen.top() - fs(30.0)),
-            fs(220.0),
-            Color32::from_rgba_unmultiplied(203, 166, 247, 26),
-        );
-        bg.circle_filled(
-            egui::pos2(screen.left() - fs(40.0), screen.bottom() - fs(60.0)),
-            fs(180.0),
-            Color32::from_rgba_unmultiplied(137, 180, 250, 18),
-        );
+
+        if self.bubble {
+            root.scope_builder(egui::UiBuilder::new().max_rect(safe), |ui| {
+                ui.set_clip_rect(safe);
+                self.ui_impl(ui);
+            });
+            return;
+        }
 
         let margin = fs(14.0);
         let card = safe.shrink2(egui::vec2(margin, margin));
@@ -2874,6 +2858,10 @@ impl App {
     }
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        #[cfg(target_os = "android")]
+        {
+            return [0.0, 0.0, 0.0, 0.0];
+        }
         if self.bubble {
             [0.0, 0.0, 0.0, 0.0]
         } else {
@@ -3246,7 +3234,6 @@ impl App {
                 if icon_button(ui, Icon::Gear, self.settings_open, "configurações") {
                     open_settings = true;
                 }
-                #[cfg(not(target_os = "android"))]
                 if icon_button(
                     ui,
                     Icon::Chevron,
@@ -7224,7 +7211,9 @@ pub fn run_android(android_app: winit::platform::android::activity::AndroidApp) 
     let options = eframe::NativeOptions {
         android_app: Some(android_app),
         renderer: eframe::Renderer::Glow,
-        viewport: egui::ViewportBuilder::default().with_title("HashiMemo"),
+        viewport: egui::ViewportBuilder::default()
+            .with_title("HashiMemo")
+            .with_transparent(true),
         ..Default::default()
     };
     eframe::run_native(
