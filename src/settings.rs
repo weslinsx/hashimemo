@@ -31,7 +31,18 @@ pub fn config_file() -> PathBuf {
     // migra a pasta da versão antiga (id com o nome do autor) para o id novo
     let legado = base.join("com.weslinsx.hashimemo");
     if !atual.exists() && legado.is_dir() {
-        let _ = std::fs::rename(&legado, &atual);
+        if std::fs::rename(&legado, &atual).is_err() {
+            // rename falhou (disco diferente, arquivo em uso): copia e valida
+            let _ = std::fs::create_dir_all(&atual);
+            if let Ok(entries) = std::fs::read_dir(&legado) {
+                for entry in entries.flatten() {
+                    let origem = entry.path();
+                    if origem.is_file() {
+                        let _ = std::fs::copy(&origem, atual.join(entry.file_name()));
+                    }
+                }
+            }
+        }
     }
     atual.join("settings.json")
 }

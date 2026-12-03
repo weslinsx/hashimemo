@@ -1459,6 +1459,14 @@ pub fn layer_fallback() -> bool {
     LAYER_FALLBACK.load(Ordering::SeqCst)
 }
 
+#[cfg(windows)]
+pub fn set_layer_fallback(_value: bool) {}
+
+#[cfg(windows)]
+pub fn layer_fallback() -> bool {
+    false
+}
+
 pub fn request_toggle() {
     REQUEST.store(1, Ordering::SeqCst);
     wake();

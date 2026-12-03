@@ -4,7 +4,7 @@
 
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-blue.svg)](LICENSE)
 [![Plataformas](https://img.shields.io/badge/plataformas-Windows%20%7C%20Linux-lightgrey.svg)](#downloads)
-[![Versão](https://img.shields.io/badge/vers%C3%A3o-0.1.0-8a5cf5.svg)](https://github.com/weslinsx/hashimemo/releases/latest)
+[![Versão](https://img.shields.io/badge/vers%C3%A3o-0.2.0-8a5cf5.svg)](https://github.com/weslinsx/hashimemo/releases/latest)
 
 <p align="center">
   <img src="docs/screenshots/notes.png" width="240" alt="Lista de notas" />
@@ -27,7 +27,7 @@
 - Imagens coladas direto na nota
 - Lembretes com aviso na hora marcada
 - Cofre com PIN para notas protegidas
-- Bolha de bandeja (Kami) e atalho global no Windows
+- Bolha de bandeja (Kami) e atalho global no Windows e no Linux
 - Tema claro e escuro, fonte de 80% a 200%
 - CLI para listar, buscar, ler, criar e editar notas
 
@@ -35,11 +35,11 @@
 
 | Plataforma | Arquivo | Formato |
 |---|---|---|
-| Windows | [HashiMemo_0.1.0_x64_setup.exe](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.1.0_x64_setup.exe) | Instalador (recomendado) |
-| Windows | [HashiMemo_0.1.0_x64.msi](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.1.0_x64.msi) | MSI (instalação padrão) |
-| Windows | [HashiMemo_0.1.0_portable_x64.zip](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.1.0_portable_x64.zip) | Portátil (sem instalar) |
-| Arch Linux | [hashimemo-0.1.0-1-x86_64.pkg.tar.zst](https://github.com/weslinsx/hashimemo/releases/latest/download/hashimemo-0.1.0-1-x86_64.pkg.tar.zst) | Pacote pacman |
-| Linux | [HashiMemo-0.1.0-x86_64.AppImage](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo-0.1.0-x86_64.AppImage) | AppImage (PGO) |
+| Windows | [HashiMemo_0.2.0_x64_setup.exe](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.2.0_x64_setup.exe) | Instalador (recomendado) |
+| Windows | [HashiMemo_0.2.0_x64.msi](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.2.0_x64.msi) | MSI (instalação padrão) |
+| Windows | [HashiMemo_0.2.0_portable_x64.zip](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo_0.2.0_portable_x64.zip) | Portátil (sem instalar) |
+| Arch Linux | [hashimemo-0.2.0-1-x86_64.pkg.tar.zst](https://github.com/weslinsx/hashimemo/releases/latest/download/hashimemo-0.2.0-1-x86_64.pkg.tar.zst) | Pacote pacman |
+| Linux | [HashiMemo-0.2.0-x86_64.AppImage](https://github.com/weslinsx/hashimemo/releases/latest/download/HashiMemo-0.2.0-x86_64.AppImage) | AppImage (PGO) |
 
 Os hashes estão em [SHA256SUMS.txt](https://github.com/weslinsx/hashimemo/releases/latest/download/SHA256SUMS.txt).
 
@@ -58,17 +58,17 @@ O MSI faz a mesma instalação por usuário. O zip portátil é só extrair e ab
 ### Arch Linux
 
 ```sh
-sudo pacman -U hashimemo-0.1.0-1-x86_64.pkg.tar.zst
+sudo pacman -U hashimemo-0.2.0-1-x86_64.pkg.tar.zst
 ```
 
 ### Qualquer Linux (AppImage)
 
 ```sh
-chmod +x HashiMemo-0.1.0-x86_64.AppImage
-./HashiMemo-0.1.0-x86_64.AppImage
+chmod +x HashiMemo-0.2.0-x86_64.AppImage
+./HashiMemo-0.2.0-x86_64.AppImage
 ```
 
-No Linux o app é Wayland nativo: no modo *docked* o rail mora numa `zwlr_layer_shell_v1` e reserva 360 px na borda direita (as janelas maximizadas param antes dele); nos modos *flutuante*, *maximizado* e *foco* vira uma janela xdg normal. Bandeja na área de notificação (StatusNotifierItem por D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez), captura da janela ativa pelo `spectacle` e entrada por `text-input-v3` (IME). Sem layer-shell no compositor, o rail cai para janela normal e avisa nas configurações. A bolha Kami é exclusiva do Windows.
+No Linux o app é Wayland nativo: no modo *docked* o rail mora numa `zwlr_layer_shell_v1` e reserva 360 px na borda direita (as janelas maximizadas param antes dele); nos modos *flutuante*, *maximizado* e *foco* vira uma janela xdg normal. Bandeja na área de notificação (StatusNotifierItem por D-Bus, sem GTK), atalho global `Ctrl+Alt+N` pelo portal `GlobalShortcuts` (o KDE pede confirmação uma vez), captura da janela ativa pelo `spectacle` e entrada por `text-input-v3` (IME). Sem layer-shell no compositor, o rail cai para janela normal e avisa nas configurações. A bolha Kami também funciona no Linux sobre layer-shell.
 
 ### KDE Plasma com tiling
 
