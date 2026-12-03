@@ -1,17 +1,8 @@
-#[path = "../theme.rs"]
-mod theme;
-#[path = "../settings.rs"]
-mod settings;
-#[path = "../store.rs"]
-mod store;
-#[path = "../cli.rs"]
-mod cli;
-
 fn main() {
-    match cli::run() {
+    match hashimemo::cli::run() {
         Some(code) => std::process::exit(code),
         None => {
-            let _ = cli::help();
+            let _ = hashimemo::cli::help();
             std::process::exit(2);
         }
     }

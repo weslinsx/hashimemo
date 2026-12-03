@@ -2,14 +2,25 @@
 use std::{
     fs,
     path::PathBuf,
+    sync::OnceLock,
 };
 use serde::{Deserialize, Serialize};
 
 // ---------------------------------------------------------------- settings
 
+static BASE_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn set_base_dir(path: PathBuf) {
+    let _ = BASE_DIR.set(path);
+}
+
 pub fn notes_dir(settings: &Settings) -> PathBuf {
     if let Some(root) = settings.notes_root.as_ref().filter(|root| !root.is_empty()) {
         return PathBuf::from(root);
+    }
+    #[cfg(target_os = "android")]
+    if let Some(base) = BASE_DIR.get() {
+        return base.join("notes");
     }
     let home = std::env::var("USERPROFILE")
         .or_else(|_| std::env::var("HOME"))
@@ -20,6 +31,10 @@ pub fn notes_dir(settings: &Settings) -> PathBuf {
 const CONFIG_DIR: &str = "com.wlx.hashimemo";
 
 pub fn config_file() -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(base) = BASE_DIR.get() {
+        return base.join("settings.json");
+    }
     let base = std::env::var("APPDATA")
         .or_else(|_| std::env::var("XDG_CONFIG_HOME"))
         .map(PathBuf::from)
