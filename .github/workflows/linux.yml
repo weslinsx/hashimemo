@@ -51,7 +51,7 @@ jobs:
         run: |
           mkdir -p /tmp/build
           cp packaging/arch/PKGBUILD /tmp/build/
-          tar --exclude=target --exclude=.git -czf /tmp/build/HashiMemo-0.1.0.tar.gz .
+          tar --exclude=target --exclude=.git -czf /tmp/build/HashiMemo-0.2.0.tar.gz .
           id builder >/dev/null 2>&1 || useradd -m builder
           chown -R builder:builder /tmp/build
           su builder -c 'cd /tmp/build && makepkg --noconfirm'
