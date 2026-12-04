@@ -11,33 +11,48 @@ Atualizado: 2026-12-04
 
 ## Main
 
-- `docs/sync/` é a única coisa do protótipo Android que permanece no main.
-- Protótipo Android arquivado em branch/tag `android-prototype`.
-- `android/` e o código Rust Android removidos do main.
-- Trabalho novo em worktrees por plataforma.
+- `47e7904` — contrato, casos e status.
+- `09e12e0` — remoção do protótipo Android; a árvore do main voltou ao release `967fbfc` + docs.
+- Protótipo arquivado em branch `android-prototype` e tag `android-prototype` (`788fc7c`).
+- `android/` e `src/platform_android.rs` não existem no main.
+- Worktrees:
+  - `D:\Projetos\hashimemo-wt-android` — branch `feat/android-app`.
+  - `D:\Projetos\hashimemo-wt-desktop` — branch `feat/desktop-sync`.
 
 ## Android
 
 - Worktree/branch `feat/android-app`, a partir do main limpo.
-- Prioridade atual. Primeiro marco: projeto Gradle/Compose compilando, modelo de nota + frontmatter, lista e editor básicos.
+- Em andamento: primeiro marco Gradle/Compose (tema, notas em arquivos, lista/editor básico, parser de frontmatter e testes).
 - Sync, bolha, cofre e mídia entram depois do primeiro marco.
 
 ## Desktop
 
-- Worktree/branch `feat/desktop-sync`, criado a partir do main limpo.
+- Worktree/branch `feat/desktop-sync` criado, sem alterações ainda.
 - Módulo `sync/` Rust e `hashimemo sync` ficam para depois do primeiro marco Android.
 
 ## Tokens
 
 - Lidos apenas de `C:\Users\voxdata\.config\hashimemo\sync.env`.
-- Valores nunca são impressos, logados ou versionados.
+- Variáveis presentes: URL, token desktop e token Android.
+- Valores nunca foram impressos, logados ou versionados.
 - App Android guardará no Keystore; desktop no keyring.
 
 ## Testes dufs
 
-- Pendente: PROPFIND/GET de leitura e `_teste-sync.md` temporário (criado e apagado no mesmo ciclo), sem tocar nas notas reais.
+Executado em 2026-12-04 com o token desktop:
+
+- `PROPFIND Depth: 1` na raiz: **207**.
+- `_teste-sync.md`: não existia; **PUT 201**; **GET 200** com conteúdo correto; **DELETE 204**; nova consulta **404**.
+- Nenhuma nota real foi alterada; o arquivo de teste foi removido.
+
+## Aparelho
+
+- `com.wlx.hashimemo` desinstalado com sucesso.
+- `rust.hashimemo` retornou `DELETE_FAILED_INTERNAL_ERROR`, mas não aparece mais em `pm list packages`.
+- O aparelho está online para a próxima instalação.
 
 ## Bloqueios e decisões
 
-- Sem bloqueios de contrato.
-- O protótipo Android não volta para o main; correções de servidor voltam para a sessão do servidor.
+- Sem bloqueio de contrato ou servidor.
+- O protótipo não volta para o main; correções de servidor voltam para a sessão do servidor.
+- Nenhum release ou push foi feito nesta etapa.
