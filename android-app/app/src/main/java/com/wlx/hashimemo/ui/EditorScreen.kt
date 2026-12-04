@@ -51,8 +51,7 @@ fun EditorScreen(
                                 note.copy(
                                     title = title.trim(),
                                     body = body,
-                                    updated = System.currentTimeMillis(),
-                                ),
+                                ).touch(),
                             )
                         },
                     ) {

@@ -124,7 +124,7 @@ fun NotesScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                items(notes, key = { it.id }) { note ->
+                items(notes.distinctBy { it.id }, key = { it.id }) { note ->
                     NoteCard(note = note, onOpen = { onOpen(note) })
                 }
             }

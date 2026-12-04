@@ -17,6 +17,20 @@ object NoteFormat {
             }
         }.toMap()
         val id = fields["id"]?.takeIf { it.isNotBlank() } ?: return null
+        val known = setOf("id", "title", "color", "group", "pinned", "updated", "created")
+        val extra = header.lineSequence().mapNotNull { line ->
+            val split = line.indexOf(':')
+            if (split <= 0) null else {
+                val key = line.substring(0, split).trim()
+                if (key in known || key.isBlank()) null else line.trimEnd()
+            }
+        }.toList()
+        val updatedRaw = fields["updated"].orEmpty()
+        val updated = updatedRaw.toLongOrNull()
+            ?: runCatching {
+                java.time.OffsetDateTime.parse(updatedRaw).toInstant().toEpochMilli()
+            }.getOrNull()
+            ?: 0L
         return Note(
             id = id,
             title = fields["title"].orEmpty(),
@@ -24,7 +38,10 @@ object NoteFormat {
             color = fields["color"]?.takeIf { it.isNotBlank() } ?: "mauve",
             group = fields["group"].orEmpty(),
             pinned = fields["pinned"] == "true",
-            updated = fields["updated"]?.toLongOrNull() ?: 0L,
+            updated = updated,
+            created = fields["created"].orEmpty(),
+            extra = extra,
+            updatedIso = if (updatedRaw.toLongOrNull() == null) updatedRaw else "",
         )
     }
 
@@ -62,10 +79,14 @@ object NoteFormat {
             append("---\n")
             append("id: ${note.id}\n")
             append("title: \"$title\"\n")
+            if (note.created.isNotBlank()) append("created: ${note.created}\n")
             append("color: ${note.color}\n")
             append("group: \"$group\"\n")
             append("pinned: ${note.pinned}\n")
-            append("updated: ${note.updated}\n")
+            append("updated: ${note.updatedIso.ifBlank { note.updated.toString() }}\n")
+            note.extra.forEach { line ->
+                if (line.isNotBlank()) append(line).append('\n')
+            }
             append("---\n")
             append(note.body)
         }

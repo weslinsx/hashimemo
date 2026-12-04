@@ -2,6 +2,7 @@ package com.wlx.hashimemo.data
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NoteFormatTest {
@@ -22,5 +23,38 @@ class NoteFormatTest {
     @Test
     fun noteWithoutIdIsIgnored() {
         assertNull(NoteFormat.parse("---\ntitle: solta\n---\ncorpo"))
+    }
+
+    @Test
+    fun preservesCreatedIsoUpdatedAndUnknownFields() {
+        val raw = """
+            ---
+            id: x1
+            title: "T"
+            created: 2026-12-04T10:00:00Z
+            color: mauve
+            group: ""
+            pinned: false
+            updated: 2026-12-04T11:00:00Z
+            remind_at: 2026-12-05T09:00:00Z
+            ---
+            corpo
+        """.trimIndent()
+
+        val note = NoteFormat.parse(raw)!!
+        assertEquals("2026-12-04T10:00:00Z", note.created)
+        assertEquals("2026-12-04T11:00:00Z", note.updatedIso)
+        assertTrue(note.extra.contains("remind_at: 2026-12-05T09:00:00Z"))
+
+        val edited = note.copy(
+            body = "novo",
+            updated = 1_796_400_000_000L,
+            updatedIso = "2026-12-04T12:00:00Z",
+        )
+        val out = NoteFormat.render(edited)
+        assertTrue(out.contains("created: 2026-12-04T10:00:00Z"))
+        assertTrue(out.contains("updated: 2026-12-04T12:00:00Z"))
+        assertTrue(out.contains("remind_at: 2026-12-05T09:00:00Z"))
+        assertTrue(out.contains("novo"))
     }
 }
