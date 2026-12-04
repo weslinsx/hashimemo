@@ -7,6 +7,7 @@ Atualizado: 2026-12-04
 - dufs pronto na tailnet: `https://ph-10d.tail6be179.ts.net:8450/`.
 - Auth HTTP Basic por dispositivo; tokens ficam com o usuário em `/etc/ph10d/dufs.env`.
 - A sessão do servidor é dona do ph-10d, `/srv/Arquivos` e do dufs. Nenhum cliente altera isso por SSH ou arquivo direto.
+- Pasta canônica atual: `/srv/Arquivos/documentos/HashiMemo Notes` (renomeada em 2026-12-04; health e compose já apontam para ela, base URL inalterado).
 - Contrato: `docs/sync/protocol.md`; casos: `docs/sync/sync_cases.json`.
 
 ## Main
@@ -48,12 +49,14 @@ Atualizado: 2026-12-04
 
 ## Desktop
 
-- Worktree/branch `feat/desktop-sync`, commit `57e7d6a`.
+- Worktree/branch `feat/desktop-sync`, commit `1595bb0`.
 - `src/sync/`: planner três vias por `id`, engine com gating v1.1, índice JSON (`device_id`, `remote_etag`, `remote_size`, `remote_mtime`, `remote_name`, `last_sync_hash`, `deleted_at`), cliente WebDAV (ureq + native-tls) e parser quick-xml.
-- `hashimemo sync` usa `HASHIMEMO_DUFS_URL`, `HASHIMEMO_DUFS_USER` (desktop) e `HASHIMEMO_DUFS_DESKTOP_TOKEN`; grava o índice em `sync-index.json` ao lado do config.
-- Testes: 13/13 casos de `sync_cases.json`; 5 testes de gating (0 HEAD inalterado, 1 HEAD em size/mtime, 1 HEAD sem GET para mtime <2 s, 401 encerra); 2 testes de parser.
-- Integração real: `PROPFIND` raiz OK; `_teste-sync.md` PUT/GET/DELETE OK; resíduo 404.
-- Próximo: keyring/UI para credenciais, mídia e ligação do sync à janela.
+- Token do desktop fica no **keyring do sistema** (Windows Credential Manager; Secret Service no Linux), nunca no `settings.json`. A UI tem campo de token, servidor/usuário em Settings, botão na rail e status do último ciclo.
+- Mídia sob demanda: notas abertas baixam `media/<arquivo>` ausente, com cache por nome+tamanho e limite de 25 MB; falha de mídia não apaga nem bloqueia a nota.
+- `hashimemo sync` também usa `HASHIMEMO_DUFS_URL`, `HASHIMEMO_DUFS_USER` e `HASHIMEMO_DUFS_DESKTOP_TOKEN` para uso headless; índice em `sync-index.json` ao lado do config.
+- Testes: 13/13 casos de `sync_cases.json`; 5 gating (0 HEAD inalterado, 1 HEAD em size/mtime, 1 HEAD sem GET para mtime <2 s, 401 encerra); 2 parser; 4 mídia (download+cache, >25 MB, path traversal, remoto ausente).
+- Integração real reexecutada após o rename da pasta: `PROPFIND` raiz OK; `_teste-sync.md` PUT/GET/DELETE OK; resíduo 404.
+- Pendente: teste de restore quando o PC `10.0.0.100` estiver ligado.
 
 ## Tokens
 
