@@ -1,5 +1,7 @@
+pub mod credentials;
 pub mod engine;
 pub mod index;
+pub mod media;
 pub mod models;
 pub mod planner;
 pub mod webdav;

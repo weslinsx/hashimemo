@@ -214,6 +214,15 @@ struct App {
     frame_size: (i32, i32),
     pending_protect: Option<String>,
     protected_preview: Option<(String, String, String)>,
+    sync_token_input: String,
+    sync_token_saved: bool,
+    sync_running: bool,
+    sync_rx: Option<std::sync::mpsc::Receiver<crate::sync::SyncResult>>,
+    sync_status: String,
+    media_tx: std::sync::mpsc::Sender<()>,
+    media_rx: std::sync::mpsc::Receiver<()>,
+    media_pending: usize,
+    media_request: bool,
 }
 
 #[derive(Clone)]
@@ -306,6 +315,11 @@ impl App {
         let autosave_default = settings.autosave;
         let _ = fs::create_dir_all(&dir);
         let notes = list_notes(&dir);
+        let sync_token_saved = crate::sync::credentials::load_token()
+            .ok()
+            .flatten()
+            .is_some();
+        let (media_tx, media_rx) = std::sync::mpsc::channel();
 
         let (watch_tx, watch_rx) = std::sync::mpsc::channel();
         let mut watcher = notify::recommended_watcher(
@@ -425,6 +439,15 @@ impl App {
             frame_size: (0, 0),
             pending_protect: None,
             protected_preview: None,
+            sync_token_input: String::new(),
+            sync_token_saved,
+            sync_running: false,
+            sync_rx: None,
+            sync_status: "Nunca sincronizado".into(),
+            media_tx,
+            media_rx,
+            media_pending: 0,
+            media_request: false,
         }
     }
 
@@ -467,6 +490,115 @@ impl App {
 
     fn refresh(&mut self) {
         self.notes = list_notes(&self.dir);
+    }
+
+    fn start_sync(&mut self, ctx: &egui::Context) {
+        if self.sync_running {
+            return;
+        }
+        let token = match crate::sync::credentials::load_token() {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                self.notice = Some(("Salve o token no keyring primeiro".into(), Instant::now()));
+                return;
+            }
+            Err(error) => {
+                self.notice = Some((format!("Keyring: {error}"), Instant::now()));
+                return;
+            }
+        };
+        let url = self.settings.sync_url.trim().to_string();
+        let user = self.settings.sync_user.trim().to_string();
+        if url.is_empty() || user.is_empty() {
+            self.notice = Some(("Preencha servidor e usuário".into(), Instant::now()));
+            return;
+        }
+        let dir = self.dir.clone();
+        let index_path = settings::config_file().with_file_name("sync-index.json");
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.sync_rx = Some(rx);
+        self.sync_running = true;
+        self.sync_status = "Sincronizando…".into();
+        std::thread::spawn(move || {
+            let mut index = crate::sync::SyncIndex::load_or_create(index_path);
+            let mut client = crate::sync::WebDavClient::new(&url, &user, &token);
+            let mut engine = crate::sync::SyncEngine::new(&mut index, dir, &mut client);
+            let _ = tx.send(engine.sync());
+        });
+        ctx.request_repaint_after(std::time::Duration::from_millis(400));
+    }
+
+    fn request_media(&mut self, ctx: &egui::Context) {
+        let mut names: Vec<String> = Vec::new();
+        if let Some(note) = self.draft.as_ref() {
+            for (_, src, _, _) in image_refs(&note.body) {
+                if let Some(path) = resolve_image(&note.path, &src) {
+                    if let Ok(relative) = path.strip_prefix(&self.dir) {
+                        let name = relative.to_string_lossy().replace('\\', "/");
+                        if name.starts_with("media/") && !path.exists() && !names.contains(&name) {
+                            names.push(name);
+                        }
+                    }
+                }
+            }
+        }
+        if names.is_empty() {
+            return;
+        }
+        let Ok(Some(token)) = crate::sync::credentials::load_token() else {
+            return;
+        };
+        let url = self.settings.sync_url.trim().to_string();
+        let user = self.settings.sync_user.trim().to_string();
+        if url.is_empty() || user.is_empty() {
+            return;
+        }
+        let dir = self.dir.clone();
+        let tx = self.media_tx.clone();
+        let ctx = ctx.clone();
+        self.media_pending += names.len();
+        std::thread::spawn(move || {
+            let mut client = crate::sync::WebDavClient::new(&url, &user, &token);
+            for name in names {
+                let _ = crate::sync::media::ensure_media(&mut client, &dir, &name);
+                let _ = tx.send(());
+            }
+            ctx.request_repaint();
+        });
+    }
+
+    fn poll_background(&mut self, ctx: &egui::Context) {
+        while self.media_rx.try_recv().is_ok() {
+            self.media_pending = self.media_pending.saturating_sub(1);
+            ctx.request_repaint();
+        }
+        let outcome = self.sync_rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        if let Some(result) = outcome {
+            self.sync_rx = None;
+            self.sync_running = false;
+            self.sync_status = if result.unauthorized {
+                "Token inválido (401)".into()
+            } else if result.stopped {
+                "Ciclo interrompido".into()
+            } else {
+                format!(
+                    "{} up · {} down · {} conflito(s) · {} erro(s)",
+                    result.plan.uploads.len(),
+                    result.plan.downloads.len(),
+                    result.plan.conflicts.len(),
+                    result.errors.len()
+                )
+            };
+            self.refresh();
+            ctx.request_repaint();
+        }
+        if self.media_request {
+            self.media_request = false;
+            self.request_media(ctx);
+        }
+        if self.sync_running || self.media_pending > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     fn due_reminders(&mut self) {
@@ -523,6 +655,7 @@ impl App {
                 .duration(self.motion_secs())
                 .easing(Easing::EaseOutCubic)
                 .build();
+            self.media_request = true;
         }
     }
 
@@ -2166,6 +2299,7 @@ impl App {
     fn ui_impl(&mut self, root: &mut egui::Ui) {
         let ctx_owned = root.ctx().clone();
         let ctx = &ctx_owned;
+        self.poll_background(ctx);
         ctx.request_repaint_after(Duration::from_millis(400));
         if let Some((_, _, w, h)) = window_rect() {
             if (w, h) != self.frame_size {
@@ -3163,6 +3297,13 @@ impl App {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if icon_button(ui, Icon::Gear, self.settings_open, "configurações") {
                     open_settings = true;
+                }
+                if icon_button(ui, Icon::Sync, self.sync_running, "sincronizar agora") {
+                    if self.sync_token_saved {
+                        self.start_sync(ui.ctx());
+                    } else {
+                        open_settings = true;
+                    }
                 }
                 if icon_button(
                     ui,
@@ -5893,6 +6034,119 @@ impl App {
 
                                 }
                             });
+
+                        Self::section(ui, "Sincronização");
+                        ui.label(
+                            RichText::new("Servidor").size(fs(12.0)).color(subtext()),
+                        );
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.settings.sync_url)
+                                    .hint_text("https://…")
+                                    .desired_width(width),
+                            )
+                            .changed()
+                        {
+                            save_settings(&self.settings);
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Usuário").size(fs(12.0)).color(subtext()),
+                        );
+                        if ui
+                            .add(
+                                egui::TextEdit::singleline(&mut self.settings.sync_user)
+                                    .hint_text("desktop")
+                                    .desired_width(width),
+                            )
+                            .changed()
+                        {
+                            save_settings(&self.settings);
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            RichText::new("Token (keyring do sistema)")
+                                .size(fs(12.0))
+                                .color(subtext()),
+                        );
+                        ui.horizontal(|ui| {
+                            ui.add(
+                                egui::TextEdit::singleline(&mut self.sync_token_input)
+                                    .password(true)
+                                    .hint_text("token do dispositivo")
+                                    .desired_width(160.0),
+                            );
+                            if ui
+                                .add_enabled(
+                                    !self.sync_token_input.trim().is_empty(),
+                                    egui::Button::new("Salvar"),
+                                )
+                                .clicked()
+                            {
+                                let token = self.sync_token_input.trim().to_string();
+                                match crate::sync::credentials::save_token(&token) {
+                                    Ok(()) => {
+                                        self.sync_token_saved = true;
+                                        self.sync_token_input.clear();
+                                        self.notice = Some((
+                                            "Token salvo no keyring".into(),
+                                            Instant::now(),
+                                        ));
+                                    }
+                                    Err(error) => {
+                                        self.notice = Some((
+                                            format!("Keyring: {error}"),
+                                            Instant::now(),
+                                        ));
+                                    }
+                                }
+                            }
+                            if ui.button("Remover").clicked() {
+                                match crate::sync::credentials::clear_token() {
+                                    Ok(()) => {
+                                        self.sync_token_saved = false;
+                                        self.notice =
+                                            Some(("Token removido".into(), Instant::now()));
+                                    }
+                                    Err(error) => {
+                                        self.notice = Some((
+                                            format!("Keyring: {error}"),
+                                            Instant::now(),
+                                        ));
+                                    }
+                                }
+                            }
+                        });
+                        ui.label(
+                            RichText::new(if self.sync_token_saved {
+                                "Token salvo"
+                            } else {
+                                "Sem token — o sync manual fica desabilitado"
+                            })
+                            .size(fs(10.0))
+                            .color(if self.sync_token_saved {
+                                green()
+                            } else {
+                                overlay()
+                            }),
+                        );
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            let enabled = self.sync_token_saved && !self.sync_running;
+                            let label = if self.sync_running {
+                                "Sincronizando…"
+                            } else {
+                                "Sincronizar agora"
+                            };
+                            if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
+                                self.start_sync(ui.ctx());
+                            }
+                            ui.label(
+                                RichText::new(&self.sync_status)
+                                    .size(fs(10.0))
+                                    .color(if self.sync_running { peach() } else { overlay() }),
+                            );
+                        });
 
                         Self::section(ui, "Integração IA");
                         ui.horizontal(|ui| {

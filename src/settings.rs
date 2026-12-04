@@ -95,6 +95,18 @@ pub struct Settings {
     pub pin_fails: u32,
     #[serde(default)]
     pub pin_fail_at: String,
+    #[serde(default = "default_sync_url")]
+    pub sync_url: String,
+    #[serde(default = "default_sync_user")]
+    pub sync_user: String,
+}
+
+pub fn default_sync_url() -> String {
+    "https://ph-10d.tail6be179.ts.net:8450".into()
+}
+
+pub fn default_sync_user() -> String {
+    "desktop".into()
 }
 
 pub fn default_hotkey() -> String {
@@ -155,6 +167,8 @@ impl Default for Settings {
             pin_check: String::new(),
             pin_fails: 0,
             pin_fail_at: String::new(),
+            sync_url: default_sync_url(),
+            sync_user: default_sync_user(),
         }
     }
 }

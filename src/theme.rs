@@ -529,6 +529,7 @@ pub enum Icon {
     Dock,
     Focus,
     Gear,
+    Sync,
     Search,
     SortUp,
     SortDown,
@@ -676,6 +677,13 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
             line(c + egui::vec2(0.0, 5.0), c + egui::vec2(0.0, -5.0));
             line(c + egui::vec2(0.0, -5.0), c + egui::vec2(-4.0, -1.0));
             line(c + egui::vec2(0.0, -5.0), c + egui::vec2(4.0, -1.0));
+        }
+        Icon::Sync => {
+            painter.circle_stroke(c, 5.0, stroke);
+            line(c + egui::vec2(1.5, -5.4), c + egui::vec2(4.8, -2.6));
+            line(c + egui::vec2(1.5, -5.4), c + egui::vec2(-1.4, -4.2));
+            line(c + egui::vec2(-1.5, 5.4), c + egui::vec2(-4.8, 2.6));
+            line(c + egui::vec2(-1.5, 5.4), c + egui::vec2(1.4, 4.2));
         }
         Icon::Lock => {
             let body = egui::Rect::from_center_size(c + egui::vec2(0.0, 2.0), egui::vec2(9.0, 7.0));
