@@ -10,13 +10,26 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Upsert
 
+interface SyncIndexStore {
+    suspend fun deviceId(): String
+    suspend fun lastFullSync(): String?
+    suspend fun setLastFullSync(iso: String)
+    suspend fun baseline(): List<BaselineEntry>
+    suspend fun tombstones(): List<Tombstone>
+    suspend fun entry(id: String): SyncEntryEntity?
+    suspend fun entries(): List<SyncEntryEntity>
+    suspend fun upsert(entry: SyncEntryEntity)
+    suspend fun remove(id: String)
+}
+
 @Entity(tableName = "sync_entries")
 data class SyncEntryEntity(
     @PrimaryKey val id: String,
     val path: String,
     val sha256: String,
-    val etag: String?,
-    val size: Long,
+    val remoteEtag: String?,
+    val remoteSize: Long,
+    val remoteMtime: String,
     val remoteName: String,
     val lastSyncHash: String,
     val deletedAt: Long?,
@@ -57,7 +70,7 @@ interface SyncDao {
 
 @Database(
     entities = [SyncEntryEntity::class, SyncMetaEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false,
 )
 abstract class SyncDatabase : RoomDatabase() {
@@ -65,12 +78,14 @@ abstract class SyncDatabase : RoomDatabase() {
 
     companion object {
         fun open(context: Context): SyncDatabase =
-            Room.databaseBuilder(context, SyncDatabase::class.java, "sync-index.db").build()
+            Room.databaseBuilder(context, SyncDatabase::class.java, "sync-index.db")
+                .fallbackToDestructiveMigration(true)
+                .build()
     }
 }
 
-class SyncIndex(private val dao: SyncDao) {
-    suspend fun deviceId(): String {
+class SyncIndex(private val dao: SyncDao) : SyncIndexStore {
+    override suspend fun deviceId(): String {
         val existing = dao.meta(KEY_DEVICE_ID)
         if (existing != null) return existing
         val created = java.util.UUID.randomUUID().toString()
@@ -78,25 +93,25 @@ class SyncIndex(private val dao: SyncDao) {
         return created
     }
 
-    suspend fun lastFullSync(): String? = dao.meta(KEY_LAST_SYNC)
+    override suspend fun lastFullSync(): String? = dao.meta(KEY_LAST_SYNC)
 
-    suspend fun setLastFullSync(iso: String) {
+    override suspend fun setLastFullSync(iso: String) {
         dao.putMeta(SyncMetaEntity(KEY_LAST_SYNC, iso))
     }
 
-    suspend fun baseline(): List<BaselineEntry> =
-        dao.liveEntries().map { BaselineEntry(it.id, it.lastSyncHash, it.etag, it.remoteName) }
+    override suspend fun baseline(): List<BaselineEntry> =
+        dao.liveEntries().map { BaselineEntry(it.id, it.lastSyncHash, it.remoteEtag, it.remoteName) }
 
-    suspend fun tombstones(): List<Tombstone> =
+    override suspend fun tombstones(): List<Tombstone> =
         dao.tombstones().map { Tombstone(it.id, it.lastSyncHash) }
 
-    suspend fun entry(id: String): SyncEntryEntity? = dao.entry(id)
+    override suspend fun entry(id: String): SyncEntryEntity? = dao.entry(id)
 
-    suspend fun entries(): List<SyncEntryEntity> = dao.entries()
+    override suspend fun entries(): List<SyncEntryEntity> = dao.entries()
 
-    suspend fun upsert(entry: SyncEntryEntity) = dao.upsert(entry)
+    override suspend fun upsert(entry: SyncEntryEntity) = dao.upsert(entry)
 
-    suspend fun remove(id: String) = dao.remove(id)
+    override suspend fun remove(id: String) = dao.remove(id)
 
     companion object {
         private const val KEY_DEVICE_ID = "device_id"

@@ -25,12 +25,12 @@ class WebDavClient(
     token: String,
     private val client: OkHttpClient = defaultClient(),
     private val sleep: (Long) -> Unit = { Thread.sleep(it) },
-) {
+) : RemoteStore {
     private val base: HttpUrl = (if (baseUrl.endsWith("/")) baseUrl else "$baseUrl/").toHttpUrl()
     private val authorization = Credentials.basic(username, token)
     private val retryDelays = longArrayOf(2_000L, 8_000L, 30_000L)
 
-    fun propfind(path: String = "", depth: Int = 1): List<DavEntry> {
+    override fun propfind(path: String, depth: Int): List<DavEntry> {
         val body = """<?xml version="1.0" encoding="utf-8"?>
             <d:propfind xmlns:d="DAV:">
               <d:prop>
@@ -52,21 +52,10 @@ class WebDavClient(
                 throw WebDavException(response.code, path, "propfind failed")
             }
             MultistatusParser.parse(response.body?.string().orEmpty())
-        }.map { entry ->
-            if (!entry.isDirectory && entry.etag == null) {
-                val head = head(entry.href)
-                entry.copy(
-                    etag = head?.etag,
-                    size = entry.size ?: head?.size,
-                    lastModified = entry.lastModified ?: head?.lastModified,
-                )
-            } else {
-                entry
-            }
         }
     }
 
-    fun head(path: String): DavEntry? {
+    override fun head(path: String): DavEntry? {
         val request = { Request.Builder()
             .url(url(path))
             .header("Authorization", authorization)
@@ -87,17 +76,18 @@ class WebDavClient(
         }
     }
 
-    fun stat(path: String): DavEntry? {
-        val entries = try {
-            propfind(path, 0)
+    override fun stat(path: String): DavEntry? {
+        val entry = try {
+            propfind(path, 0).firstOrNull()
         } catch (e: WebDavException) {
             if (e.code == 404) return null
             throw e
-        }
-        return entries.firstOrNull()
+        } ?: return null
+        if (entry.isDirectory || entry.etag != null) return entry
+        return head(path) ?: entry
     }
 
-    fun get(path: String): ByteArray {
+    override fun get(path: String): ByteArray {
         val request = { Request.Builder()
             .url(url(path))
             .header("Authorization", authorization)
@@ -111,11 +101,11 @@ class WebDavClient(
         }
     }
 
-    fun put(path: String, bytes: ByteArray, contentType: String = MARKDOWN): String? {
+    override fun put(path: String, bytes: ByteArray): String? {
         val request = { Request.Builder()
             .url(url(path))
             .header("Authorization", authorization)
-            .put(bytes.toRequestBody(contentType.toMediaType()))
+            .put(bytes.toRequestBody(MARKDOWN.toMediaType()))
             .build() }
         return execute(request) { response ->
             if (response.code !in 200..299) {
@@ -125,7 +115,7 @@ class WebDavClient(
         }
     }
 
-    fun delete(path: String) {
+    override fun delete(path: String) {
         val request = { Request.Builder()
             .url(url(path))
             .header("Authorization", authorization)
@@ -139,7 +129,7 @@ class WebDavClient(
         }
     }
 
-    fun mkcol(path: String) {
+    override fun mkcol(path: String) {
         val request = { Request.Builder()
             .url(url(path))
             .header("Authorization", authorization)

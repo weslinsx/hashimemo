@@ -12,6 +12,7 @@ data class RemoteNote(
     val hash: String,
     val etag: String?,
     val size: Long = 0L,
+    val lastModified: String? = null,
 )
 
 data class BaselineEntry(

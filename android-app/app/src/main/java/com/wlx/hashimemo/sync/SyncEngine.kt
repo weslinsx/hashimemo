@@ -4,11 +4,13 @@ import com.wlx.hashimemo.data.NoteFormat
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
+import kotlin.math.abs
 
 data class SyncResult(
     val plan: SyncPlan,
@@ -18,9 +20,9 @@ data class SyncResult(
 )
 
 class SyncEngine(
-    private val index: SyncIndex,
+    private val index: SyncIndexStore,
     private val notesDir: File,
-    private val client: WebDavClient,
+    private val remote: RemoteStore,
     private val clock: () -> Long = System::currentTimeMillis,
 ) {
     private data class LocalFile(val path: String, val id: String, val hash: String)
@@ -28,8 +30,9 @@ class SyncEngine(
     suspend fun sync(): SyncResult {
         if (!notesDir.exists()) notesDir.mkdirs()
         val errors = mutableListOf<String>()
+        val cycleStart = Instant.ofEpochMilli(clock())
         try {
-            val remoteAll = client.propfind("", 1).filter { !it.isDirectory }
+            val remoteAll = remote.propfind("", 1).filter { !it.isDirectory }
             val remoteNotes = mutableListOf<RemoteNote>()
             val remoteBytes = HashMap<String, ByteArray>()
             val entries = index.entries()
@@ -43,14 +46,46 @@ class SyncEngine(
             mdFiles.take(MAX_NOTES).forEach { file ->
                 val name = file.href
                 val known = byRemoteName[name]?.takeIf { it.deletedAt == null }
-                if (known != null && file.etag != null && known.etag == file.etag) {
-                    remoteNotes += RemoteNote(name, known.id, known.lastSyncHash, file.etag, file.size ?: known.size)
+                val sizeChanged = known == null || (file.size ?: -1L) != known.remoteSize
+                val mtimeChanged = known == null || file.lastModified != known.remoteMtime
+                val recent = isRecent(file.lastModified, cycleStart)
+
+                if (known != null && !sizeChanged && !mtimeChanged && !recent) {
+                    remoteNotes += RemoteNote(
+                        name, known.id, known.lastSyncHash, known.remoteEtag,
+                        known.remoteSize, known.remoteMtime,
+                    )
                     return@forEach
                 }
+
+                val head = try {
+                    remote.head(name)
+                } catch (e: UnauthorizedException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors += "head:$name"
+                    null
+                }
+
+                if (known != null && recent && !sizeChanged && !mtimeChanged &&
+                    head?.etag != null && head.etag == known.remoteEtag
+                ) {
+                    remoteNotes += RemoteNote(
+                        name, known.id, known.lastSyncHash, head.etag,
+                        known.remoteSize, known.remoteMtime,
+                    )
+                    return@forEach
+                }
+
                 val bytes = try {
-                    client.get(name)
+                    remote.get(name)
+                } catch (e: UnauthorizedException) {
+                    throw e
                 } catch (e: WebDavException) {
                     errors += "get:$name:${e.code}"
+                    return@forEach
+                } catch (e: Exception) {
+                    errors += "get:$name"
                     return@forEach
                 }
                 val id = NoteFormat.parse(bytes.toString(Charsets.UTF_8))?.id
@@ -59,10 +94,17 @@ class SyncEngine(
                     return@forEach
                 }
                 remoteBytes[name] = bytes
-                remoteNotes += RemoteNote(name, id, Sha256.hex(bytes), file.etag, bytes.size.toLong())
+                remoteNotes += RemoteNote(
+                    name = name,
+                    id = id,
+                    hash = Sha256.hex(bytes),
+                    etag = head?.etag,
+                    size = file.size ?: bytes.size.toLong(),
+                    lastModified = file.lastModified,
+                )
             }
             mediaFiles.forEach { file ->
-                remoteNotes += RemoteNote(file.href, null, "", file.etag, file.size ?: 0L)
+                remoteNotes += RemoteNote(file.href, null, "", file.etag, file.size ?: 0L, file.lastModified)
             }
 
             val local = scanLocal(errors)
@@ -155,17 +197,19 @@ class SyncEngine(
     ) {
         plan.conflicts.forEach { conflict ->
             try {
-                val bytes = remoteBytes[conflict.originalName] ?: client.get(conflict.originalName)
+                val bytes = remoteBytes[conflict.originalName] ?: remote.get(conflict.originalName)
                 val remoteRaw = bytes.toString(Charsets.UTF_8)
                 val remoteId = NoteFormat.parse(remoteRaw)?.id ?: conflict.id
+                val remoteNote = remoteByName[conflict.originalName]
                 writeAtomic(File(notesDir, conflict.originalName), bytes)
                 index.upsert(
                     SyncEntryEntity(
                         id = remoteId,
                         path = conflict.originalName,
                         sha256 = Sha256.hex(bytes),
-                        etag = remoteByName[conflict.originalName]?.etag,
-                        size = bytes.size.toLong(),
+                        remoteEtag = remoteNote?.etag,
+                        remoteSize = bytes.size.toLong(),
+                        remoteMtime = remoteNote?.lastModified.orEmpty(),
                         remoteName = conflict.originalName,
                         lastSyncHash = Sha256.hex(bytes),
                         deletedAt = null,
@@ -183,19 +227,21 @@ class SyncEngine(
                 val newId = UUID.randomUUID().toString()
                 val conflictRaw = NoteFormat.copyAsConflict(localRaw, newId) ?: localRaw
                 val conflictBytes = conflictRaw.toByteArray(Charsets.UTF_8)
-                if (client.stat(conflict.conflictName) == null) {
+                if (remote.stat(conflict.conflictName) == null) {
                     writeAtomic(File(notesDir, conflict.conflictName), conflictBytes)
-                    val etag = client.put(conflict.conflictName, conflictBytes)
-                        ?: client.stat(conflict.conflictName)?.etag
+                    val putEtag = remote.put(conflict.conflictName, conflictBytes)
+                    val after = remote.stat(conflict.conflictName)
+                    val hash = Sha256.hex(conflictBytes)
                     index.upsert(
                         SyncEntryEntity(
                             id = newId,
                             path = conflict.conflictName,
-                            sha256 = Sha256.hex(conflictBytes),
-                            etag = etag,
-                            size = conflictBytes.size.toLong(),
+                            sha256 = hash,
+                            remoteEtag = after?.etag ?: putEtag,
+                            remoteSize = after?.size ?: conflictBytes.size.toLong(),
+                            remoteMtime = after?.lastModified.orEmpty(),
                             remoteName = conflict.conflictName,
-                            lastSyncHash = Sha256.hex(conflictBytes),
+                            lastSyncHash = hash,
                             deletedAt = null,
                         ),
                     )
@@ -218,22 +264,23 @@ class SyncEngine(
     ) {
         plan.downloads.forEach { name ->
             try {
-                val bytes = remoteBytes[name] ?: client.get(name)
+                val bytes = remoteBytes[name] ?: remote.get(name)
                 val id = NoteFormat.parse(bytes.toString(Charsets.UTF_8))?.id
                 if (id == null) {
                     errors += "missing_id:$name"
                     return@forEach
                 }
                 writeAtomic(File(notesDir, name), bytes)
-                val remote = remoteByName[name]
+                val remoteNote = remoteByName[name]
                 val hash = Sha256.hex(bytes)
                 index.upsert(
                     SyncEntryEntity(
                         id = id,
                         path = name,
                         sha256 = hash,
-                        etag = remote?.etag,
-                        size = bytes.size.toLong(),
+                        remoteEtag = remoteNote?.etag,
+                        remoteSize = bytes.size.toLong(),
+                        remoteMtime = remoteNote?.lastModified.orEmpty(),
                         remoteName = name,
                         lastSyncHash = hash,
                         deletedAt = null,
@@ -268,26 +315,23 @@ class SyncEngine(
                     errors += "missing_id:$name"
                     return@forEach
                 }
-                val observed = remoteByName[name]?.etag
-                val current = client.stat(name)
-                if (observed == null) {
-                    if (current != null) {
-                        errors += "etag_changed:$name"
-                        return@forEach
-                    }
-                } else if (current?.etag != observed) {
+                val observed = remoteByName[name]
+                val current = remote.stat(name)
+                if (!canWrite(observed, current)) {
                     errors += "etag_changed:$name"
                     return@forEach
                 }
-                val etag = client.put(name, bytes) ?: client.stat(name)?.etag
+                val putEtag = remote.put(name, bytes)
+                val after = remote.stat(name)
                 val hash = Sha256.hex(bytes)
                 index.upsert(
                     SyncEntryEntity(
                         id = id,
                         path = name,
                         sha256 = hash,
-                        etag = etag,
-                        size = bytes.size.toLong(),
+                        remoteEtag = after?.etag ?: putEtag,
+                        remoteSize = after?.size ?: bytes.size.toLong(),
+                        remoteMtime = after?.lastModified.orEmpty(),
                         remoteName = name,
                         lastSyncHash = hash,
                         deletedAt = null,
@@ -308,17 +352,17 @@ class SyncEngine(
     ) {
         plan.deletes.forEach { name ->
             try {
-                val remote = remoteByName[name]
-                if (remote != null) {
-                    val current = client.stat(name)
+                val remoteNote = remoteByName[name]
+                if (remoteNote != null) {
+                    val current = remote.stat(name)
                     if (current == null) {
-                        index.remove(remote.id ?: return@forEach)
-                    } else if (current.etag != remote.etag) {
+                        index.remove(remoteNote.id ?: return@forEach)
+                    } else if (!canWrite(remoteNote, current)) {
                         errors += "etag_changed:$name"
                         return@forEach
                     } else {
-                        client.delete(name)
-                        remote.id?.let { index.remove(it) }
+                        remote.delete(name)
+                        remoteNote.id?.let { index.remove(it) }
                     }
                 } else {
                     val file = File(notesDir, name)
@@ -336,6 +380,24 @@ class SyncEngine(
                 errors += "delete:$name"
             }
         }
+    }
+
+    private fun canWrite(observed: RemoteNote?, current: DavEntry?): Boolean {
+        if (observed == null) return current == null
+        if (current == null) return false
+        if (observed.etag != null && current.etag != null) {
+            return observed.etag == current.etag
+        }
+        return current.size == observed.size && current.lastModified == observed.lastModified
+    }
+
+    private fun isRecent(lastModified: String?, cycleStart: Instant): Boolean {
+        val mtime = parseMtime(lastModified) ?: return false
+        return abs(Duration.between(cycleStart, mtime).toMillis()) <= RECENT_WINDOW_MS
+    }
+
+    private fun parseMtime(value: String?): Instant? = value?.let {
+        runCatching { Instant.from(DateTimeFormatter.RFC_1123_DATE_TIME.parse(it)) }.getOrNull()
     }
 
     private fun stamp(): String =
@@ -360,5 +422,6 @@ class SyncEngine(
 
     companion object {
         private const val MAX_NOTES = 500
+        private const val RECENT_WINDOW_MS = 2_000L
     }
 }
