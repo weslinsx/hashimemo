@@ -21,9 +21,13 @@ Atualizado: 2026-12-04
 
 ## Android
 
-- Worktree/branch `feat/android-app`, a partir do main limpo.
-- Em andamento: primeiro marco Gradle/Compose (tema, notas em arquivos, lista/editor básico, parser de frontmatter e testes).
-- Sync, bolha, cofre e mídia entram depois do primeiro marco.
+- Worktree/branch `feat/android-app`, commit `3d9769a`.
+- Primeiro marco concluído: `android-app/` compila com Gradle/AGP/Kotlin cacheados, sem Rust nem NDK.
+- Inclui: tema Material 3 (claro/escuro), `Note` + frontmatter YAML, repositório de arquivos Markdown em `files/notes`, lista, editor título/corpo, BackHandler e teste unitário de round-trip.
+- Verificado no aparelho: APK instalado, nota criada e salva em `files/notes/<id>.md` com frontmatter e corpo corretos; lista recarrega.
+- Build: `assembleDebug` OK; `testDebugUnitTest` OK.
+- Próximo: grupos/cores, pin, busca, checklists, toolbar Markdown/preview.
+- Sync, bolha, cofre e mídia entram depois desse núcleo.
 
 ## Desktop
 
