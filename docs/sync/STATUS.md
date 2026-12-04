@@ -29,12 +29,13 @@ Atualizado: 2026-12-04
 - Sync v1 implementado em `android-app/app/src/main/java/com/wlx/hashimemo/sync/`:
   - `WebDavClient` (OkHttp): PROPFIND Depth 0/1, GET, PUT, DELETE, MKCOL e HEAD; 401 para o ciclo sem retry; 5xx/timeout com 3 tentativas e backoff 2s/8s/30s.
   - `MultistatusParser` com `XmlPullParser` (kxml2 no teste JVM).
-  - `SyncIndex` (Room): `path`, `sha256`, `etag`, `size`, `remote_name`, `last_sync_hash`, `deleted_at`, além de `device_id` e `last_full_sync`.
+  - `SyncIndex` (Room): `path`, `sha256`, `remote_etag` (nullable), `remote_size`, `remote_mtime`, `remote_name`, `last_sync_hash`, `deleted_at`, além de `device_id` e `last_full_sync`.
   - `SyncPlanner` faz três vias por `id`; `SyncEngine` grava de forma atômica, renomeia por `id`, pré-checa etag antes de PUT/DELETE, cria `.conflict-<device>-<stamp>.md` com id novo e sufixo `[conflito]`, e trata tombstones com confirmação.
 - Testes unitários: 13/13 casos de `sync_cases.json` passam; `MultistatusParser` 2/2; `NoteFormat` 2/2.
 - Integração dufs: `PROPFIND` raiz **207**; `_teste-sync.md` **PUT 201**, **GET 200** com conteúdo idêntico, **DELETE 204**, resíduo **404**. Nenhuma nota real foi alterada.
-- Protocolo v1.1: o Android já usa o fallback `HEAD` para obter ETag. Ajuste de código pendente: passar a usar `size` + `Last-Modified` do índice para pular arquivos inalterados e limitar o `HEAD` às três hipóteses da v1.1; hoje o fallback ainda dispara `HEAD` em todo arquivo sem etag no `PROPFIND`, e o índice Room ainda não guarda `remote_mtime`.
-- Próximo: aderir ao gating da v1.1 no cliente Android; depois grupos/cores, pin, busca, checklists, toolbar Markdown/preview e ligação do sync à UI/settings.
+- Protocolo v1.1 aplicado no Android: Room guarda `remote_size`, `remote_mtime` e `remote_etag`; o ciclo pula sem `HEAD` quando tamanho e mtime não mudam; `HEAD`/`GET` só nas três hipóteses; 401 em `HEAD` encerra o ciclo.
+- Testes de gating com `RemoteStore` fake: inalterado **0 HEAD**; tamanho mudou **1 HEAD + GET**; mtime mudou **1 HEAD + GET**; mtime a menos de 2 s **1 HEAD e 0 GET**; 401 em `HEAD` encerra. Os 13 casos de `sync_cases.json` continuam passando.
+- Próximo: grupos/cores, pin, busca, checklists, toolbar Markdown/preview e ligação do sync à UI/settings.
 - Bolha, cofre e mídia entram depois desse núcleo.
 
 ## Protocolo v1.1
@@ -42,8 +43,8 @@ Atualizado: 2026-12-04
 - ETag é opcional. Fonte primária de mudança: `getcontentlength` + `getlastmodified` do `PROPFIND`.
 - `HEAD`/`GET` só quando tamanho ou mtime mudam, antes de `PUT`/`DELETE`, ou mtime a menos de 2 s do início do ciclo. Nunca `HEAD` em todos os arquivos.
 - Usuário confirmou no dufs: `PROPFIND` com getetag explícito devolve apenas displayname, tamanho, mtime e resourcetype. Não haverá troca de servidor.
-- Android: fallback `HEAD` já implementado (ver pendência na seção Android).
-- Desktop: deve implementar a v1.1 desde o início, com a mesma regra de gating.
+- Android: v1.1 implementada com gating e testes de contagem de `HEAD`.
+- Desktop: implementar a v1.1 desde o início, com a mesma regra de gating.
 
 ## Desktop
 
@@ -77,7 +78,7 @@ Executado em 2026-12-04 com o token desktop:
 ## Bloqueios e decisões
 
 - Decisão 2026-12-04: aceitar ETag opcional e fallback `HEAD` no protocolo v1.1; o servidor dufs não será alterado.
-- Pendência de código Android: aplicar o gating por tamanho/mtime e persistir `remote_mtime` no índice Room.
-- 401 não ocorreu nos testes.
+- Sem pendência de gating no Android; índice Room já persiste tamanho, mtime e etag remotos.
+- 401 não ocorreu nos testes reais; coberto pelo fake e pelo caso 13.
 - O protótipo não volta para o main; correções de servidor voltam para a sessão do servidor.
 - Nenhum release ou push foi feito nesta etapa.
