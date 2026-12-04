@@ -43,7 +43,9 @@ Atualizado: 2026-12-04
 - Conflito corrigido (`5d93326`): o engine captura os bytes locais **antes** de gravar o remoto; `ConflictAction.localPath` identifica o arquivo; o `.conflict-…md` recebe o conteúdo local pré-sync, só com id novo e título `[conflito]`. Teste de regressão garante body local no arquivo e no PUT.
 - BOM: `NoteFormat` agora ignora BOM no início do arquivo; antes uma nota com BOM era tratada como `missing_id`.
 - Conflito validado no aparelho: base remota, edição local, edição remota do mesmo id → `_conflito-teste.conflict-…md` com **REMOTE-BASE LOCAL-EDIT**, `_conflito-teste.md` com **REMOTE-EDIT**, e o servidor recebeu a cópia de conflito com o body local. Limpeza: 2 DELETE 204, servidor 0 `.md`, aparelho vazio, 0 up/0 down/0 erro.
-- Próximo: repetir o ciclo completo desktop↔aparelho com conflito e limpeza (lado do usuário). Depois grupos/cores, pin, busca, checklists e toolbar Markdown/preview.
+- Reteste do usuário confirmou o conflito: `_conflito-reteste.conflict-…-20261204-1310.md` com id novo `a67194de…`, título `[conflito]` e body `BASE-MOBILE + LOCAL-EDIT`; original com `REMOTE-EDIT`; servidor com a cópia local e `created` preservado.
+- **E2E Android completo validado em 2026-12-04**: download, upload, edição local, conflito (arquivo `.conflict` com a versão local pré-sync) e deleção remota propagada. Limpeza final: servidor 0 `.md`, aparelho vazio, 0 up/0 down/0 conflito.
+- Próximo: grupos/cores, pin, busca, checklists e toolbar Markdown/preview.
 - Bolha, cofre e mídia entram depois desse núcleo.
 
 ## Protocolo v1.1
