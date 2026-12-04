@@ -26,8 +26,15 @@ Atualizado: 2026-12-04
 - Inclui: tema Material 3 (claro/escuro), `Note` + frontmatter YAML, repositório de arquivos Markdown em `files/notes`, lista, editor título/corpo, BackHandler e teste unitário de round-trip.
 - Verificado no aparelho: APK instalado, nota criada e salva em `files/notes/<id>.md` com frontmatter e corpo corretos; lista recarrega.
 - Build: `assembleDebug` OK; `testDebugUnitTest` OK.
-- Próximo: grupos/cores, pin, busca, checklists, toolbar Markdown/preview.
-- Sync, bolha, cofre e mídia entram depois desse núcleo.
+- Sync v1 implementado em `android-app/app/src/main/java/com/wlx/hashimemo/sync/`:
+  - `WebDavClient` (OkHttp): PROPFIND Depth 0/1, GET, PUT, DELETE, MKCOL e HEAD; 401 para o ciclo sem retry; 5xx/timeout com 3 tentativas e backoff 2s/8s/30s.
+  - `MultistatusParser` com `XmlPullParser` (kxml2 no teste JVM).
+  - `SyncIndex` (Room): `path`, `sha256`, `etag`, `size`, `remote_name`, `last_sync_hash`, `deleted_at`, além de `device_id` e `last_full_sync`.
+  - `SyncPlanner` faz três vias por `id`; `SyncEngine` grava de forma atômica, renomeia por `id`, pré-checa etag antes de PUT/DELETE, cria `.conflict-<device>-<stamp>.md` com id novo e sufixo `[conflito]`, e trata tombstones com confirmação.
+- Testes unitários: 13/13 casos de `sync_cases.json` passam; `MultistatusParser` 2/2; `NoteFormat` 2/2.
+- Integração dufs: `PROPFIND` raiz **207**; `_teste-sync.md` **PUT 201**, **GET 200** com conteúdo idêntico, **DELETE 204**, resíduo **404**. Nenhuma nota real foi alterada.
+- Próximo: grupos/cores, pin, busca, checklists, toolbar Markdown/preview, e ligar o sync à UI/settings.
+- Bolha, cofre e mídia entram depois desse núcleo.
 
 ## Desktop
 
@@ -47,7 +54,9 @@ Executado em 2026-12-04 com o token desktop:
 
 - `PROPFIND Depth: 1` na raiz: **207**.
 - `_teste-sync.md`: não existia; **PUT 201**; **GET 200** com conteúdo correto; **DELETE 204**; nova consulta **404**.
-- Nenhuma nota real foi alterada; o arquivo de teste foi removido.
+- Segundo ciclo pelo cliente Android (`WebDavIntegrationTest`): `PROPFIND` raiz OK; `_teste-sync.md` PUT/PROPFIND/GET/DELETE OK; resíduo 404.
+- Nenhuma nota real foi alterada; os arquivos de teste foram removidos.
+- A raiz remota não tinha `.md` no momento do teste; o GET de nota real ficou `skipped`.
 
 ## Aparelho
 
@@ -57,6 +66,7 @@ Executado em 2026-12-04 com o token desktop:
 
 ## Bloqueios e decisões
 
-- Sem bloqueio de contrato ou servidor.
+- Divergência servidor x protocolo: o dufs **não devolve `getetag` no PROPFIND** (só `href`, `getcontentlength` e `getlastmodified`); `HEAD` e `GET` devolvem `Etag`. O cliente usa fallback `HEAD` por arquivo, o que preserva a semântica de etag opaco mas custa 1 request extra por nota por ciclo. Decisão pendente: incluir `getetag` no PROPFIND do dufs (lado servidor) ou aceitar o fallback no protocolo. Nada foi alterado no servidor.
+- 401 não ocorreu nos testes.
 - O protótipo não volta para o main; correções de servidor voltam para a sessão do servidor.
 - Nenhum release ou push foi feito nesta etapa.
