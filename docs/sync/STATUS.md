@@ -21,7 +21,7 @@ Atualizado: 2026-12-04
 
 ## Android
 
-- Worktree/branch `feat/android-app`, commits `3d9769a` (UI) e `bbd8c88` (sync).
+- Worktree/branch `feat/android-app`, commits `3d9769a` (UI), `bbd8c88` (sync) e `e358a76` (gating v1.1).
 - Primeiro marco concluído: `android-app/` compila com Gradle/AGP/Kotlin cacheados, sem Rust nem NDK.
 - Inclui: tema Material 3 (claro/escuro), `Note` + frontmatter YAML, repositório de arquivos Markdown em `files/notes`, lista, editor título/corpo, BackHandler e teste unitário de round-trip.
 - Verificado no aparelho: APK instalado, nota criada e salva em `files/notes/<id>.md` com frontmatter e corpo corretos; lista recarrega.
@@ -44,13 +44,16 @@ Atualizado: 2026-12-04
 - `HEAD`/`GET` só quando tamanho ou mtime mudam, antes de `PUT`/`DELETE`, ou mtime a menos de 2 s do início do ciclo. Nunca `HEAD` em todos os arquivos.
 - Usuário confirmou no dufs: `PROPFIND` com getetag explícito devolve apenas displayname, tamanho, mtime e resourcetype. Não haverá troca de servidor.
 - Android: v1.1 implementada com gating e testes de contagem de `HEAD`.
-- Desktop: implementar a v1.1 desde o início, com a mesma regra de gating.
+- Desktop: v1.1 implementada com a mesma regra de gating.
 
 ## Desktop
 
-- Worktree/branch `feat/desktop-sync` criado, sem alterações ainda.
-- Módulo `sync/` Rust e `hashimemo sync` ficam para depois do primeiro marco Android.
-- Sync desktop deve seguir a v1.1: tamanho + mtime primeiro, HEAD/GET só nas três hipóteses, ETag opcional.
+- Worktree/branch `feat/desktop-sync`, commit `57e7d6a`.
+- `src/sync/`: planner três vias por `id`, engine com gating v1.1, índice JSON (`device_id`, `remote_etag`, `remote_size`, `remote_mtime`, `remote_name`, `last_sync_hash`, `deleted_at`), cliente WebDAV (ureq + native-tls) e parser quick-xml.
+- `hashimemo sync` usa `HASHIMEMO_DUFS_URL`, `HASHIMEMO_DUFS_USER` (desktop) e `HASHIMEMO_DUFS_DESKTOP_TOKEN`; grava o índice em `sync-index.json` ao lado do config.
+- Testes: 13/13 casos de `sync_cases.json`; 5 testes de gating (0 HEAD inalterado, 1 HEAD em size/mtime, 1 HEAD sem GET para mtime <2 s, 401 encerra); 2 testes de parser.
+- Integração real: `PROPFIND` raiz OK; `_teste-sync.md` PUT/GET/DELETE OK; resíduo 404.
+- Próximo: keyring/UI para credenciais, mídia e ligação do sync à janela.
 
 ## Tokens
 
