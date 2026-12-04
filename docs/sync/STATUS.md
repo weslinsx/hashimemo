@@ -22,7 +22,7 @@ Atualizado: 2026-12-04
 
 ## Android
 
-- Worktree/branch `feat/android-app`, commits `3d9769a` (UI), `bbd8c88` (sync) e `e358a76` (gating v1.1).
+- Worktree/branch `feat/android-app`, commits `3d9769a` (UI), `bbd8c88` (sync), `e358a76` (gating v1.1) e `d40d9df` (UI/sync no app).
 - Primeiro marco concluído: `android-app/` compila com Gradle/AGP/Kotlin cacheados, sem Rust nem NDK.
 - Inclui: tema Material 3 (claro/escuro), `Note` + frontmatter YAML, repositório de arquivos Markdown em `files/notes`, lista, editor título/corpo, BackHandler e teste unitário de round-trip.
 - Verificado no aparelho: APK instalado, nota criada e salva em `files/notes/<id>.md` com frontmatter e corpo corretos; lista recarrega.
@@ -36,7 +36,9 @@ Atualizado: 2026-12-04
 - Integração dufs: `PROPFIND` raiz **207**; `_teste-sync.md` **PUT 201**, **GET 200** com conteúdo idêntico, **DELETE 204**, resíduo **404**. Nenhuma nota real foi alterada.
 - Protocolo v1.1 aplicado no Android: Room guarda `remote_size`, `remote_mtime` e `remote_etag`; o ciclo pula sem `HEAD` quando tamanho e mtime não mudam; `HEAD`/`GET` só nas três hipóteses; 401 em `HEAD` encerra o ciclo.
 - Testes de gating com `RemoteStore` fake: inalterado **0 HEAD**; tamanho mudou **1 HEAD + GET**; mtime mudou **1 HEAD + GET**; mtime a menos de 2 s **1 HEAD e 0 GET**; 401 em `HEAD` encerra. Os 13 casos de `sync_cases.json` continuam passando.
-- Próximo: grupos/cores, pin, busca, checklists, toolbar Markdown/preview e ligação do sync à UI/settings.
+- App ligado ao sync: tela **Sincronização** (URL, usuário, token), token cifrado com AES-GCM e chave no AndroidKeyStore (nunca em SharedPreferences), sync automático no start, botão na barra e WorkManager periódico de 15 min com rede.
+- E2E no aparelho (2026-12-04): APK instalado, configurado com usuário `phone`, sync manual retornou **1 up · 0 down · 0 conflito · 0 erro**; servidor passou a ter 1 `.md` (`2e8d597b…`, a nota "Teste Android"); job `#SyncWorker#` agendado; sem crash.
+- Próximo: teste real desktop→aparelho, edição dos dois lados para `.conflict`, limpeza da nota de teste. Depois grupos/cores, pin, busca, checklists e toolbar Markdown/preview.
 - Bolha, cofre e mídia entram depois desse núcleo.
 
 ## Protocolo v1.1
