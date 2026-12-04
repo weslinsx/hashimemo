@@ -28,6 +28,7 @@ mod shell;
 mod settings;
 mod secure;
 mod store;
+mod sync;
 mod theme;
 mod cli;
 mod editor;

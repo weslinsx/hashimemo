@@ -16,6 +16,7 @@ HashiMemo CLI
   hashimemo context [--notes N]
   hashimemo edit <id|prefixo|slug> [--title T] [--body B] [--append T] [--group G] [--color C]
   hashimemo rm <id|prefixo|slug>
+  hashimemo sync
   hashimemo path
 ";
 
@@ -210,7 +211,7 @@ pub fn run() -> Option<i32> {
     if !matches!(
         command,
         "new" | "list" | "ls" | "read" | "show" | "search" | "context" | "edit" | "rm"
-            | "delete" | "path" | "help" | "--help" | "-h" | "version" | "--version"
+            | "delete" | "path" | "sync" | "help" | "--help" | "-h" | "version" | "--version"
     ) {
         return None;
     }
@@ -232,6 +233,36 @@ pub fn run() -> Option<i32> {
         "path" => {
             let _ = writeln!(out, "{}", dir.to_string_lossy());
             Ok(())
+        }
+        "sync" => {
+            let url = std::env::var("HASHIMEMO_DUFS_URL")
+                .map_err(|_| "defina HASHIMEMO_DUFS_URL".to_string())?;
+            let token = std::env::var("HASHIMEMO_DUFS_DESKTOP_TOKEN")
+                .map_err(|_| "defina HASHIMEMO_DUFS_DESKTOP_TOKEN".to_string())?;
+            let user = std::env::var("HASHIMEMO_DUFS_USER").unwrap_or_else(|_| "desktop".into());
+            let index_path = crate::settings::config_file().with_file_name("sync-index.json");
+            let mut index = crate::sync::SyncIndex::load_or_create(index_path);
+            let mut client = crate::sync::WebDavClient::new(&url, &user, &token);
+            let mut engine = crate::sync::SyncEngine::new(&mut index, dir.clone(), &mut client);
+            let result = engine.sync();
+            let _ = writeln!(
+                out,
+                "sync: {} upload(s), {} download(s), {} conflito(s), {} delete(s), {} erro(s)",
+                result.plan.uploads.len(),
+                result.plan.downloads.len(),
+                result.plan.conflicts.len(),
+                result.plan.deletes.len(),
+                result.errors.len()
+            );
+            if result.unauthorized {
+                Err("token inválido (401); ciclo interrompido".into())
+            } else if result.stopped {
+                Err("ciclo interrompido".into())
+            } else if !result.errors.is_empty() {
+                Err(result.errors.join("; "))
+            } else {
+                Ok(())
+            }
         }
         "list" | "ls" => {
             let _ = fs::create_dir_all(&dir);

@@ -4,6 +4,8 @@ mod theme;
 mod settings;
 #[path = "../store.rs"]
 mod store;
+#[path = "../sync/mod.rs"]
+mod sync;
 #[path = "../cli.rs"]
 mod cli;
 
