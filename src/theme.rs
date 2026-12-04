@@ -545,13 +545,8 @@ pub enum Icon {
 
 pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
     let c = rect.center();
-    let k = if cfg!(target_os = "android") {
-        fs(1.0).max(1.0)
-    } else {
-        1.0
-    };
-    let s = 5.5 * k;
-    let stroke = egui::Stroke::new(1.3 * k, color);
+    let s = 5.5;
+    let stroke = egui::Stroke::new(1.3, color);
     let line = |a: egui::Pos2, b: egui::Pos2| painter.line_segment([a, b], stroke);
     match icon {
         Icon::Plus => {
@@ -559,16 +554,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
             line(c + egui::vec2(-s, 0.0), c + egui::vec2(s, 0.0));
         }
         Icon::Close => {
-            line(c + egui::vec2(-4.0 * k, -4.0 * k), c + egui::vec2(4.0 * k, 4.0 * k));
-            line(c + egui::vec2(4.0 * k, -4.0 * k), c + egui::vec2(-4.0 * k, 4.0 * k));
+            line(c + egui::vec2(-4.0, -4.0), c + egui::vec2(4.0, 4.0));
+            line(c + egui::vec2(4.0, -4.0), c + egui::vec2(-4.0, 4.0));
         }
         Icon::Chevron => {
-            line(c + egui::vec2(-5.0 * k, -2.0 * k), c + egui::vec2(0.0, 3.0 * k));
-            line(c + egui::vec2(0.0, 3.0 * k), c + egui::vec2(5.0 * k, -2.0 * k));
+            line(c + egui::vec2(-5.0, -2.0), c + egui::vec2(0.0, 3.0));
+            line(c + egui::vec2(0.0, 3.0), c + egui::vec2(5.0, -2.0));
         }
         Icon::Square => {
             painter.rect_stroke(
-                egui::Rect::from_center_size(c, egui::vec2(11.0 * k, 11.0 * k)),
+                egui::Rect::from_center_size(c, egui::vec2(11.0, 11.0)),
                 CornerRadius::same(2),
                 stroke,
                 egui::StrokeKind::Middle,
@@ -602,16 +597,16 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
             line(c + egui::vec2(a, a), c + egui::vec2(a, b));
         }
         Icon::Gear => {
-            painter.circle_stroke(c, 3.4 * k, stroke);
+            painter.circle_stroke(c, 3.4, stroke);
             for step in 0..6 {
                 let angle = step as f32 * std::f32::consts::TAU / 6.0;
                 let dir = egui::vec2(angle.cos(), angle.sin());
-                line(c + dir * 4.6 * k, c + dir * 6.2 * k);
+                line(c + dir * 4.6, c + dir * 6.2);
             }
         }
         Icon::Search => {
-            painter.circle_stroke(c + egui::vec2(-1.4 * k, -1.4 * k), 4.2 * k, stroke);
-            line(c + egui::vec2(1.6 * k, 1.6 * k), c + egui::vec2(5.4 * k, 5.4 * k));
+            painter.circle_stroke(c + egui::vec2(-1.4, -1.4), 4.2, stroke);
+            line(c + egui::vec2(1.6, 1.6), c + egui::vec2(5.4, 5.4));
         }
         Icon::SortUp => {
             line(c + egui::vec2(0.0, 5.0), c + egui::vec2(0.0, -5.0));
@@ -703,11 +698,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
 }
 
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> bool {
-    let size = if cfg!(target_os = "android") {
-        egui::vec2(fs(34.0), fs(34.0))
-    } else {
-        egui::vec2(27.0, 24.0)
-    };
+    let size = egui::vec2(27.0, 24.0);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();

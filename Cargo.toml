@@ -2,13 +2,8 @@
 name = "hashimemo"
 version = "0.2.0"
 edition = "2024"
-description = "HashiMemo — notas em Markdown, em Rust com egui"
+description = "HashiMemo â€” notas em Markdown, em Rust com egui"
 license = "GPL-3.0"
-
-[lib]
-name = "hashimemo"
-path = "src/lib.rs"
-crate-type = ["cdylib", "rlib"]
 
 [[bin]]
 name = "hashimemo-app"
@@ -19,7 +14,7 @@ name = "hashimemo"
 path = "src/bin/hashimemo.rs"
 
 [dependencies]
-eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow"] }
+eframe = "0.37"
 egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -33,12 +28,9 @@ argon2 = "0.5"
 aes-gcm = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
-
-[target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = "3"
 
 [target.'cfg(windows)'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "accesskit", "clipboard", "links", "system_fonts"] }
 tray-icon = "0.27.0"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
@@ -56,8 +48,7 @@ windows = { version = "0.62", features = [
   "Win32_Storage_FileSystem",
 ] }
 
-[target.'cfg(all(not(windows), not(target_os = "android")))'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["wayland", "x11", "accesskit", "links", "system_fonts"] }
+[target.'cfg(not(windows))'.dependencies]
 ksni = { version = "0.3", features = ["blocking"] }
 ashpd = { version = "0.14", features = ["global_shortcuts", "tokio"] }
 tokio = { version = "1", features = ["rt", "time"] }
@@ -74,24 +65,8 @@ raw-window-handle = "0.6"
 xkbcommon = "0.8"
 libc = "0.2"
 
-[target.'cfg(target_os = "android")'.dependencies]
-eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
-winit = "0.30"
-android_logger = "0.15"
-log = "0.4"
-
-[build-dependencies]
+[target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
-
-[package.metadata.android]
-build_targets = ["aarch64-linux-android"]
-
-[package.metadata.android.application]
-theme = "@android:style/Theme.Translucent.NoTitleBar"
-
-[package.metadata.android.sdk]
-min_sdk_version = 26
-target_sdk_version = 35
 
 [profile.release]
 lto = "thin"

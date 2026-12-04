@@ -8,8 +8,8 @@
         .unwrap_or(0);
     let stamp = format_stamp(agora);
     println!("cargo:rustc-env=BUILD_STAMP={stamp}");
-    let target_os = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    if target_os == "windows" {
+    #[cfg(windows)]
+    {
         let mut res = winresource::WindowsResource::new();
         let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("assets")
