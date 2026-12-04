@@ -2196,17 +2196,17 @@ impl Editor {
                 // sem transformação do texto (offsets continuam corretos)
             }
             ui.painter().galley(origin, galley.clone(), color);
-            if text.is_empty()
-                && block.kind == Kind::Para
-                && self.doc.blocks.len() == 1
-                && !has_focus
-            {
+            if text.is_empty() && block.kind == Kind::Para && self.doc.blocks.len() == 1 {
                 ui.painter().text(
                     origin,
                     egui::Align2::LEFT_TOP,
                     "escreva aqui…",
                     FontId::proportional(fs(14.0)),
-                    overlay().linear_multiply(0.7),
+                    if cfg!(target_os = "android") {
+                        subtext()
+                    } else {
+                        overlay().linear_multiply(0.7)
+                    },
                 );
             }
             galleys.push((galley.clone(), origin, body_width));

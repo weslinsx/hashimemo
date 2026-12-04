@@ -1,6 +1,7 @@
 //! Stubs de plataforma para Android: sem Win32, Wayland, bandeja ou atalho global.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 pub struct TrayHandle;
 
@@ -29,9 +30,119 @@ pub enum ShellCmd {
 
 static CTX: Mutex<Option<egui::Context>> = Mutex::new(None);
 static CONTENT: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
+static VM: AtomicUsize = AtomicUsize::new(0);
+static IME: AtomicUsize = AtomicUsize::new(0);
+static ACTIVITY: Mutex<Option<Arc<jni::refs::Global<jni::objects::JObject<'static>>>>> =
+    Mutex::new(None);
+static BACK: AtomicBool = AtomicBool::new(false);
+
+pub fn set_android_app(app: &winit::platform::android::activity::AndroidApp) {
+    let vm_ptr = app.vm_as_ptr() as usize;
+    VM.store(vm_ptr, Ordering::Relaxed);
+    let activity_ptr = app.activity_as_ptr();
+    let vm = unsafe { jni::vm::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        use jni::objects::JObject;
+        let local = unsafe { JObject::from_raw(env, activity_ptr as jni::sys::jobject) };
+        let global = env.new_global_ref(local)?;
+        if let Ok(mut slot) = ACTIVITY.lock() {
+            *slot = Some(Arc::new(global));
+        }
+        Ok(())
+    });
+    if let Err(err) = result {
+        log::warn!("JNI global ref: {err}");
+    }
+}
+
+/// Back nativo vindo do MainActivity (onBackPressed). O egui trata a flag
+/// no próximo frame, preservando a navegação por camadas.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wlx_hashimemo_MainActivity_nativeBack(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jobject,
+) {
+    BACK.store(true, Ordering::Relaxed);
+    if let Ok(slot) = CTX.lock() {
+        if let Some(ctx) = slot.as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+pub fn take_back() -> bool {
+    BACK.swap(false, Ordering::Relaxed)
+}
+
+pub fn ime_inset() -> i32 {
+    IME.load(Ordering::Relaxed) as i32
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wlx_hashimemo_MainActivity_nativeIme(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jobject,
+    bottom: i32,
+) {
+    IME.store(bottom.max(0) as usize, Ordering::Relaxed);
+    if let Ok(slot) = CTX.lock() {
+        if let Some(ctx) = slot.as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_wlx_hashimemo_MainActivity_nativeInsets(
+    _env: *mut jni::sys::JNIEnv,
+    _class: jni::sys::jobject,
+    left: i32,
+    top: i32,
+    right: i32,
+    bottom: i32,
+) {
+    log::info!("insets: {left},{top},{right},{bottom}");
+    set_content_rect(left, top, right, bottom);
+    if let Ok(slot) = CTX.lock() {
+        if let Some(ctx) = slot.as_ref() {
+            ctx.request_repaint();
+        }
+    }
+}
+
+pub fn minimize_to_bubble() -> bool {
+    let vm_ptr = VM.load(Ordering::Relaxed);
+    if vm_ptr == 0 {
+        return false;
+    }
+    let global = {
+        let slot = match ACTIVITY.lock() {
+            Ok(slot) => slot,
+            Err(_) => return false,
+        };
+        match slot.as_ref() {
+            Some(global) => Arc::clone(global),
+            None => return false,
+        }
+    };
+    let activity = global.as_obj();
+    let vm = unsafe { jni::vm::JavaVM::from_raw(vm_ptr as *mut jni::sys::JavaVM) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<bool> {
+        use jni::objects::JValue;
+        use jni::{jni_sig, jni_str};
+        let value = env.call_static_method(
+            jni_str!("com/wlx/hashimemo/BubbleBridge"),
+            jni_str!("minimize"),
+            jni_sig!("(Landroid/app/Activity;)Z"),
+            &[JValue::Object(activity)],
+        )?;
+        value.z()
+    });
+    result.unwrap_or(false)
+}
 
 pub fn set_content_rect(left: i32, top: i32, right: i32, bottom: i32) {
-    if right > left && bottom > top {
+    if left >= 0 && top >= 0 && right >= 0 && bottom >= 0 {
         if let Ok(mut slot) = CONTENT.lock() {
             *slot = Some((left, top, right, bottom));
         }
@@ -51,16 +162,53 @@ pub fn safe_rect(screen: egui::Rect, ppp: f32) -> egui::Rect {
     if ppp <= 0.0 {
         return screen;
     }
-    let full_w = screen.width() * ppp;
-    let full_h = screen.height() * ppp;
+    let bottom = bottom.max(ime_inset());
     let l = (left as f32 / ppp).max(0.0);
     let t = (top as f32 / ppp).max(0.0);
-    let r = ((full_w - right as f32) / ppp).max(0.0);
-    let b = ((full_h - bottom as f32) / ppp).max(0.0);
+    let r = (right as f32 / ppp).max(0.0);
+    let b = (bottom as f32 / ppp).max(0.0);
     egui::Rect::from_min_max(
         screen.min + egui::vec2(l, t),
         screen.max - egui::vec2(r, b),
     )
+}
+
+/// Pede ao Android um surface com canal alfa. Sem isso a janela nasce RGB_565
+/// e o `clear` transparente do egui aparece como preto.
+pub fn make_window_translucent(app: &winit::platform::android::activity::AndroidApp) {
+    use jni::objects::{JObject, JValue};
+    use jni::{jni_sig, jni_str};
+    let vm = unsafe { jni::vm::JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) };
+    let result = vm.attach_current_thread(|env| -> jni::errors::Result<()> {
+        let activity =
+            unsafe { JObject::from_raw(env, app.activity_as_ptr() as jni::sys::jobject) };
+        let window = env
+            .call_method(
+                &activity,
+                jni_str!("getWindow"),
+                jni_sig!("()Landroid/view/Window;"),
+                &[],
+            )?
+            .l()?;
+        let format = env
+            .get_static_field(
+                jni_str!("android/graphics/PixelFormat"),
+                jni_str!("TRANSLUCENT"),
+                jni_sig!("I"),
+            )?
+            .i()?;
+        env.call_method(
+            &window,
+            jni_str!("setFormat"),
+            jni_sig!("(I)V"),
+            &[JValue::Int(format)],
+        )?;
+        Ok(())
+    });
+    match result {
+        Ok(()) => log::info!("janela: formato TRANSLUCENT aplicado"),
+        Err(err) => log::warn!("janela: setFormat falhou: {err}"),
+    }
 }
 
 pub fn set_context(ctx: egui::Context) {

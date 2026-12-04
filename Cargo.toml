@@ -33,6 +33,7 @@ argon2 = "0.5"
 aes-gcm = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
+log = "0.4"
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 arboard = "3"
@@ -77,17 +78,19 @@ libc = "0.2"
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
 winit = "0.30"
+ndk = "0.9"
+jni = "0.22"
 android_logger = "0.15"
-log = "0.4"
 
 [build-dependencies]
 winresource = "0.1"
 
 [package.metadata.android]
 build_targets = ["aarch64-linux-android"]
+resources = "android/res"
 
 [package.metadata.android.application]
-theme = "@android:style/Theme.Translucent.NoTitleBar"
+theme = "@style/HashiMemoTheme"
 
 [package.metadata.android.sdk]
 min_sdk_version = 26

@@ -22,14 +22,7 @@ use crate::store::{all_notes, blank_note, list_notes, plan_reorder, save_note, N
 use crate::theme::*;
 
 fn display_scale(scale: u16) -> u16 {
-    #[cfg(target_os = "android")]
-    {
-        (scale as u32 * 140 / 100).min(200) as u16
-    }
-    #[cfg(not(target_os = "android"))]
-    {
-        scale
-    }
+    scale
 }
 
 // ---------------------------------------------------------------- app
@@ -204,6 +197,12 @@ struct App {
     frame_size: (i32, i32),
     pending_protect: Option<String>,
     protected_preview: Option<(String, String, String)>,
+    android_pull: Option<egui::Pos2>,
+    bubble_press: Option<(Instant, egui::Pos2)>,
+    color_open: bool,
+    color_anchor: Option<egui::Pos2>,
+    toolbar_open: bool,
+    toolbar_epoch: u32,
 }
 
 #[derive(Clone)]
@@ -274,6 +273,39 @@ fn bubble_target(pos: egui::Pos2, size: i32) -> (i32, i32, Side) {
         .min_by_key(|(distance, _, _)| *distance)
         .map(|(_, value, side)| (value.0, value.1, side))
         .unwrap_or((x, y, Side::Right))
+}
+
+fn color_swatches(ui: &mut egui::Ui, selected: &mut String) -> bool {
+    let mut picked = false;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = fs(5.0);
+        ui.spacing_mut().item_spacing.y = fs(4.0);
+        for (id, color) in colors() {
+            let chosen = *selected == id;
+            let hit = if cfg!(target_os = "android") {
+                fs(44.0)
+            } else {
+                fs(13.0)
+            };
+            let dot = if cfg!(target_os = "android") {
+                fs(12.0)
+            } else {
+                fs(6.0)
+            };
+            let (rect, response) =
+                ui.allocate_exact_size(egui::vec2(hit, hit), egui::Sense::click());
+            ui.painter().circle_filled(rect.center(), dot, color);
+            if chosen {
+                ui.painter()
+                    .circle_stroke(rect.center(), dot + fs(1.5), (1.4_f32, ink()));
+            }
+            if response.on_hover_text(id).clicked() {
+                *selected = id.into();
+                picked = true;
+            }
+        }
+    });
+    picked
 }
 
 fn arg_value(flag: &str) -> Option<String> {
@@ -415,6 +447,12 @@ impl App {
             frame_size: (0, 0),
             pending_protect: None,
             protected_preview: None,
+            android_pull: None,
+            bubble_press: None,
+            color_open: false,
+            color_anchor: None,
+            toolbar_open: !cfg!(target_os = "android"),
+            toolbar_epoch: 0,
         }
     }
 
@@ -537,6 +575,11 @@ impl App {
 
     fn minimize(&mut self, ctx: &egui::Context) {
         self.flush();
+        #[cfg(target_os = "android")]
+        {
+            crate::platform::minimize_to_bubble();
+            return;
+        }
         if self.settings.minimize_mode == "bubble" {
             self.enter_bubble(ctx);
         } else {
@@ -564,6 +607,7 @@ impl App {
             return;
         }
         self.flush();
+        log::info!("bolha: entrando em modo bolha");
         self.bubble_prev = Some((self.settings.level.clone(), self.settings.docked));
         self.bubble = true;
         self.bubble_since = Instant::now();
@@ -653,6 +697,7 @@ impl App {
         if !self.bubble {
             return;
         }
+        log::info!("bolha: restaurando janela");
         crate::platform::hide_window();
         self.bubble = false;
         // no Linux a bolha sempre volta para o rail docked: restaurar um nível
@@ -716,6 +761,12 @@ impl App {
     }
 
     fn request_back(&mut self, ctx: &egui::Context) {
+        let had_layer = self.raw_md
+            || self.pin_action.is_some()
+            || self.pending_protect.is_some()
+            || self.vault.is_some()
+            || self.draft.is_some()
+            || self.ed.is_some();
         self.raw_md = false;
         self.pin_action = None;
         self.pending_protect = None;
@@ -734,6 +785,10 @@ impl App {
         self.draft = None;
         self.ed = None;
         self.saved.clear();
+        #[cfg(target_os = "android")]
+        if !had_layer {
+            self.minimize(ctx);
+        }
     }
 
     fn run_ask(&mut self, action: AskAction) {
@@ -2127,10 +2182,17 @@ fn relative(mtime: u64) -> String {
 impl App {
     fn logic_impl(&mut self, ctx: &egui::Context) {
         #[cfg(target_os = "android")]
-        if ctx.input(|i| i.key_pressed(egui::Key::BrowserBack)) {
-            if self.save_ask.is_some() {
-                self.save_ask = None;
+        let android_back = crate::platform::take_back()
+            || ctx.input(|i| i.key_pressed(egui::Key::BrowserBack));
+        #[cfg(target_os = "android")]
+        if android_back {
+            if let Some(action) = self.save_ask.take() {
                 self.save_ask_at = None;
+                if matches!(action, AskAction::Back) {
+                    self.draft = None;
+                    self.ed = None;
+                    self.saved.clear();
+                }
             } else if self.pin_action.is_some() {
                 self.pin_action = None;
                 self.pin_input.clear();
@@ -2148,7 +2210,7 @@ impl App {
                 self.group_open = false;
             } else if self.raw_md {
                 self.raw_md = false;
-            } else if self.draft.is_some() {
+            } else {
                 self.request_back(ctx);
             }
         }
@@ -2184,6 +2246,15 @@ impl App {
         let ctx = root.ctx().clone();
         let screen = ctx.input(|i| i.viewport_rect());
         let safe = crate::platform::safe_rect(screen, ctx.pixels_per_point());
+        static SHELL_LOG: std::sync::atomic::AtomicBool =
+            std::sync::atomic::AtomicBool::new(false);
+        if !SHELL_LOG.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            log::info!(
+                "android_shell: bubble={} screen={screen:?} safe={safe:?} ppp={}",
+                self.bubble,
+                ctx.pixels_per_point()
+            );
+        }
         let bg = ctx.layer_painter(egui::LayerId::background());
 
         if self.bubble {
@@ -2194,23 +2265,74 @@ impl App {
             return;
         }
 
+        #[cfg(target_os = "android")]
+        let keyboard = crate::platform::ime_inset() > 0
+            || ctx.input(|input| match input.viewport().monitor_size {
+                Some(size) => size.y - input.viewport_rect().height() > 150.0,
+                None => input.viewport_rect().height() < 620.0,
+            });
+        #[cfg(not(target_os = "android"))]
+        let keyboard = false;
         let margin = fs(14.0);
-        let card = safe.shrink2(egui::vec2(margin, margin));
+        let mut card = safe.shrink2(egui::vec2(margin, margin));
+        if keyboard {
+            card.max.y -= fs(12.0);
+        }
         let radius = CornerRadius::same(fs(22.0).round().clamp(1.0, 255.0) as u8);
-        let glass = Color32::from_rgba_unmultiplied(30, 30, 46, 205);
+        let glass = Color32::from_rgba_unmultiplied(30, 30, 46, 212);
         bg.rect_filled(
-            card.translate(egui::vec2(0.0, fs(6.0))),
+            card.translate(egui::vec2(0.0, fs(4.0))),
             radius,
-            Color32::from_black_alpha(70),
+            Color32::from_black_alpha(45),
         );
         bg.rect_filled(card, radius, glass);
         bg.rect_stroke(
             card,
             radius,
-            egui::Stroke::new(1.0, Color32::from_white_alpha(28)),
+            egui::Stroke::new(1.0, Color32::from_white_alpha(45)),
             egui::StrokeKind::Inside,
         );
+        bg.rect_filled(
+            egui::Rect::from_min_max(
+                egui::pos2(card.left() + fs(14.0), card.top() + fs(1.0)),
+                egui::pos2(card.right() - fs(14.0), card.top() + fs(1.8)),
+            ),
+            CornerRadius::same(1),
+            Color32::from_white_alpha(30),
+        );
+        let handle_h = fs(16.0);
+        let handle = egui::Rect::from_min_size(card.min, egui::vec2(card.width(), handle_h));
+        let response = root.interact(handle, egui::Id::new("android-pull"), egui::Sense::drag());
+        if response.drag_started() {
+            self.android_pull = response.interact_pointer_pos();
+        }
+        if response.dragged() {
+            if let (Some(origin), Some(pos)) = (self.android_pull, response.interact_pointer_pos())
+            {
+                if pos.y - origin.y > fs(96.0) {
+                    self.android_pull = None;
+                    self.minimize(&ctx);
+                    return;
+                }
+            }
+        }
+        if response.drag_stopped() {
+            self.android_pull = None;
+        }
+        root.painter().rect_filled(
+            egui::Rect::from_center_size(
+                egui::pos2(card.center().x, card.top() + handle_h * 0.42),
+                egui::vec2(fs(32.0), fs(3.0)),
+            ),
+            CornerRadius::same(2),
+            Color32::from_white_alpha(90),
+        );
+
         let inner = card.shrink(fs(6.0));
+        let inner = egui::Rect::from_min_max(
+            inner.min + egui::vec2(0.0, handle_h),
+            inner.max,
+        );
         root.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.set_clip_rect(inner);
             self.ui_impl(ui);
@@ -2221,6 +2343,17 @@ impl App {
         let ctx_owned = root.ctx().clone();
         let ctx = &ctx_owned;
         ctx.request_repaint_after(Duration::from_millis(400));
+        #[cfg(target_os = "android")]
+        for event in ctx.input(|input| input.events.clone()) {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                ..
+            } = event
+            {
+                log::info!("tecla Android: {key:?}");
+            }
+        }
         if let Some((_, _, w, h)) = window_rect() {
             if (w, h) != self.frame_size {
                 self.frame_size = (w, h);
@@ -2600,9 +2733,10 @@ impl App {
                                 );
                             });
                             ui.add_space(fs(12.0));
-                            let font = fs(12.0);
-                            let height = fs(24.0).round();
-                            let gap = fs(8.0);
+                            let mobile = cfg!(target_os = "android");
+                            let font = if mobile { fs(14.0) } else { fs(12.0) };
+                            let height = if mobile { fs(48.0) } else { fs(24.0) }.round();
+                            let gap = if mobile { fs(10.0) } else { fs(8.0) };
                             let w_cancel = dialog_button_width(ui, "Cancelar", font);
                             let w_discard = dialog_button_width(ui, "Descartar", font);
                             let w_save = dialog_button_width(ui, "Salvar", font);
@@ -3081,28 +3215,65 @@ impl App {
         let Some(draft) = self.draft.as_ref() else {
             return;
         };
-        let short: String = draft.id.chars().take(8).collect();
         let mut on = draft.autosave.unwrap_or(self.settings.autosave);
         let mut toggle = false;
         let mut raw = self.raw_md;
         ui.horizontal(|ui| {
-            ui.label(RichText::new(short).size(fs(9.5)).color(overlay()));
+            #[cfg(not(target_os = "android"))]
+            {
+                let short: String = draft.id.chars().take(8).collect();
+                ui.label(RichText::new(short).size(fs(9.5)).color(overlay()));
+            }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.label(RichText::new("Autosave").size(fs(9.5)).color(overlay()));
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(fs(22.0), fs(11.0)), egui::Sense::click());
-                if ui.is_rect_visible(rect) {
-                    let track = if on { green().linear_multiply(0.7) } else { surface1() };
-                    ui.painter().rect_filled(rect, CornerRadius::same(6), track);
-                    let knob = if on {
-                        rect.right() - fs(5.5)
+                let autosave_label = if cfg!(target_os = "android") {
+                    if on {
+                        "Autosave ligado"
                     } else {
-                        rect.left() + fs(5.5)
+                        "Autosave desligado"
+                    }
+                } else {
+                    "Autosave"
+                };
+                ui.label(
+                    RichText::new(autosave_label).size(fs(9.5)).color(if cfg!(
+                        target_os = "android"
+                    ) {
+                        subtext()
+                    } else {
+                        overlay()
+                    }),
+                );
+                let hit = if cfg!(target_os = "android") {
+                    egui::vec2(fs(44.0), fs(44.0))
+                } else {
+                    egui::vec2(fs(22.0), fs(11.0))
+                };
+                let (rect, response) = ui.allocate_exact_size(hit, egui::Sense::click());
+                if ui.is_rect_visible(rect) {
+                    let track_size = if cfg!(target_os = "android") {
+                        egui::vec2(fs(30.0), fs(15.0))
+                    } else {
+                        rect.size()
+                    };
+                    let track = egui::Rect::from_center_size(rect.center(), track_size);
+                    let fill = if on { mauve().linear_multiply(0.7) } else { surface1() };
+                    let radius = if cfg!(target_os = "android") { 8 } else { 6 };
+                    ui.painter()
+                        .rect_filled(track, CornerRadius::same(radius), fill);
+                    let knob_r = if cfg!(target_os = "android") {
+                        fs(5.0)
+                    } else {
+                        fs(4.0)
+                    };
+                    let knob = if on {
+                        track.right() - knob_r - fs(2.0)
+                    } else {
+                        track.left() + knob_r + fs(2.0)
                     };
                     ui.painter().circle_filled(
-                        egui::pos2(knob, rect.center().y),
-                        fs(4.0),
-                        if on { green() } else { overlay() },
+                        egui::pos2(knob, track.center().y),
+                        knob_r,
+                        if on { mauve() } else { overlay() },
                     );
                 }
                 if response.clicked() {
@@ -3178,8 +3349,19 @@ impl App {
                 )
                 ;
             }
-            let icons = if level == "focus" { 7 } else { 6 };
-            let reserve = icons as f32 * 27.0 + icons as f32 * gap + gap;
+            let icons = if cfg!(target_os = "android") {
+                3
+            } else if level == "focus" {
+                7
+            } else {
+                6
+            };
+            let icon_size = if cfg!(target_os = "android") {
+                fs(48.0)
+            } else {
+                27.0
+            };
+            let reserve = icons as f32 * icon_size + icons as f32 * gap + gap;
             let available = (ui.available_width() - reserve - fs(8.0)).max(0.0);
             let full_font = fs(15.0);
             let bold_family = egui::FontFamily::Name("bold".into());
@@ -3231,6 +3413,7 @@ impl App {
                 );
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(fs(6.0));
                 if icon_button(ui, Icon::Gear, self.settings_open, "configurações") {
                     open_settings = true;
                 }
@@ -3723,6 +3906,41 @@ impl App {
                 let response =
                     ui.interact(rect, egui::Id::new("bubble"), egui::Sense::click_and_drag());
                 let now = Instant::now();
+                let (pressed, released, press_pos, release_pos) = ui.input(|input| {
+                    let pointer = &input.pointer;
+                    (
+                        pointer.any_pressed(),
+                        pointer.any_released(),
+                        pointer.press_origin(),
+                        pointer.interact_pos(),
+                    )
+                });
+                if pressed {
+                    if let Some(pos) = press_pos {
+                        if rect.contains(pos) {
+                            self.bubble_press = Some((now, pos));
+                            log::info!("bolha: press {pos:?} rect={rect:?}");
+                        }
+                    }
+                }
+                if released {
+                    if let Some((at, start)) = self.bubble_press.take() {
+                        let end = release_pos.unwrap_or(start);
+                        let dist = (end - start).length();
+                        log::info!(
+                            "bolha: release dist={dist:.1} dt={:?} menu={}",
+                            at.elapsed(),
+                            self.bubble_menu
+                        );
+                        if at.elapsed() < Duration::from_millis(600)
+                            && dist < fs(24.0)
+                            && !self.bubble_menu
+                        {
+                            log::info!("bolha: toque -> restaurar");
+                            self.bubble_wake = Some(Instant::now());
+                        }
+                    }
+                }
                 let pointer = response.interact_pointer_pos().map(|point| {
                     if absolute {
                         egui::pos2(point.x * ppp, point.y * ppp)
@@ -3736,6 +3954,9 @@ impl App {
                     .input(|input| input.pointer.hover_pos())
                     .map(|pos| (pos - rect.center()).length() <= 40.0)
                     .unwrap_or(false);
+                if response.drag_started() {
+                    self.bubble_press = response.interact_pointer_pos().map(|pos| (now, pos));
+                }
                 if response.drag_started() && !locked && !self.bubble_menu && inside {
                     crate::platform::capture_pointer(true);
                     if let Some(point) = pointer {
@@ -3779,7 +4000,19 @@ impl App {
 
                 if response.drag_stopped() {
                     crate::platform::capture_pointer(false);
-                    if self.bubble_drag.take().is_some() {
+                    let tapped = self
+                        .bubble_press
+                        .take()
+                        .map(|(at, start)| {
+                            let end = response.interact_pointer_pos().unwrap_or(start);
+                            at.elapsed() < Duration::from_millis(450)
+                                && (end - start).length() < fs(10.0)
+                        })
+                        .unwrap_or(false);
+                    if tapped && !self.bubble_menu {
+                        self.bubble_wake = Some(Instant::now());
+                    }
+                    if self.bubble_drag.take().is_some() && !tapped {
                         let mut velocity = egui::Vec2::ZERO;
                         if let (Some(last), Some(first)) = (
                             self.bubble_samples.last().copied(),
@@ -3813,9 +4046,11 @@ impl App {
                     && self.bubble_since.elapsed() > Duration::from_millis(350)
                     && self.bubble_wake.is_none()
                 {
+                    log::info!("bolha: toque simples -> restaurar");
                     self.bubble_wake = Some(now);
                 }
                 if response.secondary_clicked() && inside && !self.bubble_menu {
+                    log::info!("bolha: toque longo -> menu");
                     self.bubble_menu = true;
                     self.bubble_menu_at = Instant::now();
                     self.bubble_menu_left = self.bubble_pos.x as i32 + (188.0 * ppp) as i32
@@ -4428,9 +4663,9 @@ impl App {
                     ui.vertical_centered(|ui| {
                         self.kami_paint(ui, "ideia", fs(72.0), now);
                         ui.add_space(6.0);
-                        ui.label(RichText::new("nenhuma nota").size(fs(12.0)).color(if cfg!(target_os = "android") { subtext() } else { overlay() }));
+                        ui.label(RichText::new("Nenhuma nota ainda").size(fs(12.0)).color(if cfg!(target_os = "android") { subtext() } else { overlay() }));
                         ui.add_space(6.0);
-                        if ui.button("Criar nota").clicked() {
+                        if primary_button(ui, "Criar nota") {
                             self.create();
                         }
                     });
@@ -4559,6 +4794,7 @@ impl App {
     }
 
     fn card(&mut self, ui: &mut egui::Ui, note: &Note, width: f32, dragging: bool) -> egui::Rect {
+        let mobile = cfg!(target_os = "android");
         let accent = color_of(&note.color);
         let active = self.draft.as_ref().map(|draft| draft.id.as_str()) == Some(note.id.as_str());
         let lifted = self.hover.get(&note.id).copied().unwrap_or(0.0);
@@ -4584,7 +4820,11 @@ impl App {
                 border,
             ))
             .corner_radius(CornerRadius::same(10))
-            .inner_margin(egui::Margin::symmetric(14, 8));
+            .inner_margin(if mobile {
+                egui::Margin::symmetric(16, 12)
+            } else {
+                egui::Margin::symmetric(14, 8)
+            });
         let response = ui
             .allocate_ui_with_layout(
                 egui::vec2(width, 0.0),
@@ -4603,14 +4843,15 @@ impl App {
                                 let reserve = if note.pinned { 44.0 } else { 0.0 };
                                 let max = (ui.available_width() - reserve).max(80.0);
                                 ui.allocate_ui_with_layout(
-                                    egui::vec2(max, 18.0),
+                                    egui::vec2(max, if mobile { 24.0 } else { 18.0 }),
                                     egui::Layout::left_to_right(egui::Align::Center),
                                     |ui| {
+                                        let title_size = if mobile { 16.5 } else { 14.5 };
                                         ui.add(
                                             egui::Label::new(
                                                 RichText::new(title)
-                                                    .size(fs(14.5))
-                                                    .font(bold(14.5))
+                                                    .size(fs(title_size))
+                                                    .font(bold(title_size))
                                                     .color(ink()),
                                             )
                                             .truncate(),
@@ -4684,7 +4925,11 @@ impl App {
                                 }
                             }
                             let snippet = preview_text(&note.body);
-                            ui.label(RichText::new(snippet).size(fs(12.5)).color(subtext()));
+                            ui.label(
+                                RichText::new(snippet)
+                                    .size(fs(if mobile { 13.5 } else { 12.5 }))
+                                    .color(subtext()),
+                            );
                             ui.add_space(4.0);
                             ui.horizontal(|ui| {
                                 let group = if note.group.trim().is_empty() {
@@ -4694,7 +4939,7 @@ impl App {
                                 };
                                 let chip = ui.painter().layout_no_wrap(
                                     cut(group, 18),
-                                    FontId::proportional(fs(10.0)),
+                                    FontId::proportional(fs(if mobile { 11.5 } else { 10.0 })),
                                     subtext(),
                                 );
                                 let chip_size =
@@ -4859,7 +5104,73 @@ impl App {
         rect
     }
 
+    fn color_picker(&mut self, ui: &mut egui::Ui, color: &mut String) {
+        let current = color_of(color);
+        let (rect, response) = ui.allocate_exact_size(
+            egui::vec2(fs(48.0), fs(48.0)),
+            egui::Sense::click(),
+        );
+        ui.painter()
+            .circle_filled(rect.center(), fs(12.0), current);
+        ui.painter()
+            .circle_stroke(rect.center(), fs(12.0), (1.2_f32, ink()));
+        let just_opened = response.clicked();
+        if just_opened {
+            self.color_open = !self.color_open;
+            self.color_anchor = Some(rect.left_bottom());
+        }
+        if self.color_open {
+            let anchor = self.color_anchor.unwrap_or(rect.left_bottom());
+            let width = fs(210.0);
+            let content = ui.ctx().content_rect();
+            let x = anchor
+                .x
+                .min(content.right() - width - fs(8.0))
+                .max(content.left() + fs(8.0));
+            let mut picked = false;
+            let area = egui::Area::new(egui::Id::new("color-grid"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(x, anchor.y + fs(4.0)))
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(mantle())
+                        .stroke(egui::Stroke::new(1.0, surface1().linear_multiply(0.8)))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(8, 8))
+                        .show(ui, |ui| {
+                            ui.set_min_width(width - fs(16.0));
+                            ui.set_max_width(width - fs(16.0));
+                            picked = color_swatches(ui, color);
+                        });
+                });
+            let clicked_outside = ui.ctx().input(|input| {
+                input.pointer.primary_clicked()
+                    && input
+                        .pointer
+                        .interact_pos()
+                        .map(|pos| !area.response.rect.contains(pos))
+                        .unwrap_or(false)
+            });
+            if picked
+                || (!just_opened
+                    && (clicked_outside
+                        || ui.ctx()
+                            .input(|input| input.key_pressed(egui::Key::Escape))))
+            {
+                self.color_open = false;
+            }
+        }
+    }
+
     fn editor(&mut self, ui: &mut egui::Ui) {
+        #[cfg(target_os = "android")]
+        let keyboard = crate::platform::ime_inset() > 0
+            || ui.ctx().input(|input| match input.viewport().monitor_size {
+                Some(size) => size.y - input.viewport_rect().height() > 150.0,
+                None => input.viewport_rect().height() < 620.0,
+            });
+        #[cfg(not(target_os = "android"))]
+        let keyboard = false;
         let Some(mut draft) = self.draft.clone() else {
             return;
         };
@@ -4925,21 +5236,90 @@ impl App {
             });
         ui.separator();
 
-        egui::Frame::new()
-            .fill(mantle().lerp_to_gamma(color_of(&draft.color), 0.10))
-            .stroke(egui::Stroke::new(1.0, surface0().linear_multiply(0.6)))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(8, 5))
-            .show(ui, |ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut draft.title)
-                        .hint_text("Nova nota")
-                        .font(bold(13.0))
-                        .frame(egui::Frame::NONE)
-                        .desired_width(f32::INFINITY),
-                );
-            });
+        #[cfg(target_os = "android")]
+        {
+            let title = ui
+                .scope(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().interact_size.y = fs(44.0);
+                        let width = if keyboard {
+                            ui.available_width()
+                        } else {
+                            (ui.available_width() - fs(102.0)).max(fs(120.0))
+                        };
+                        let resp = ui.add(
+                            egui::TextEdit::singleline(&mut draft.title)
+                                .hint_text("Título")
+                                .font(bold(20.0))
+                                .frame(egui::Frame::NONE)
+                                .desired_width(width),
+                        );
+                        if !keyboard {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    let (rect, response) = ui.allocate_exact_size(
+                                        egui::vec2(fs(48.0), fs(48.0)),
+                                        egui::Sense::click(),
+                                    );
+                                    let active = self.toolbar_open;
+                                    if active {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            CornerRadius::same(10),
+                                            mauve().linear_multiply(0.18),
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        rect.center(),
+                                        egui::Align2::CENTER_CENTER,
+                                        "Aa",
+                                        FontId::proportional(fs(15.0)),
+                                        if active { mauve() } else { subtext() },
+                                    );
+                                    if response.clicked() {
+                                        self.toolbar_open = !self.toolbar_open;
+                                        self.toolbar_epoch =
+                                            self.toolbar_epoch.wrapping_add(1);
+                                    }
+                                    self.color_picker(ui, &mut draft.color);
+                                },
+                            );
+                        }
+                        resp
+                    })
+                    .inner
+                })
+                .inner;
+            let line_y = title.rect.bottom() + fs(2.0);
+            ui.painter().line_segment(
+                [
+                    egui::pos2(title.rect.left(), line_y),
+                    egui::pos2(title.rect.right(), line_y),
+                ],
+                egui::Stroke::new(1.0, surface1().linear_multiply(0.55)),
+            );
+            ui.add_space(fs(3.0));
+        }
+        #[cfg(not(target_os = "android"))]
+        {
+            egui::Frame::new()
+                .fill(mantle().lerp_to_gamma(color_of(&draft.color), 0.10))
+                .stroke(egui::Stroke::new(1.0, surface0().linear_multiply(0.6)))
+                .corner_radius(CornerRadius::same(6))
+                .inner_margin(egui::Margin::symmetric(8, 5))
+                .show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::singleline(&mut draft.title)
+                            .hint_text("Nova nota")
+                            .font(bold(13.0))
+                            .frame(egui::Frame::NONE)
+                            .desired_width(f32::INFINITY),
+                    );
+                });
+        }
 
+        if !keyboard {
         let mut group_opened_now = false;
         let mut field_focused = false;
         let mut group_toggle = false;
@@ -4991,20 +5371,7 @@ impl App {
                         ui.painter()
                             .rect_filled(rect, CornerRadius::same(4), surface0().linear_multiply(0.7));
                     }
-                    ui.painter().line_segment(
-                        [
-                            rect.center() + egui::vec2(-4.0, -1.5),
-                            rect.center() + egui::vec2(0.0, 2.5),
-                        ],
-                        egui::Stroke::new(1.3, color),
-                    );
-                    ui.painter().line_segment(
-                        [
-                            rect.center() + egui::vec2(0.0, 2.5),
-                            rect.center() + egui::vec2(4.0, -1.5),
-                        ],
-                        egui::Stroke::new(1.3, color),
-                    );
+                    paint_icon(ui.painter(), rect, Icon::Chevron, color);
                     if response.on_hover_text("Lista de grupos").clicked() {
                         group_toggle = true;
                     }
@@ -5169,37 +5536,12 @@ impl App {
                 }
             }
         }
+        }
 
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = fs(5.0);
-            ui.spacing_mut().item_spacing.y = fs(4.0);
-            for (id, color) in colors() {
-                let chosen = draft.color == id;
-                let hit = if cfg!(target_os = "android") {
-                    fs(44.0)
-                } else {
-                    fs(13.0)
-                };
-                let dot = if cfg!(target_os = "android") {
-                    fs(9.0)
-                } else {
-                    fs(6.0)
-                };
-                let (rect, response) =
-                    ui.allocate_exact_size(egui::vec2(hit, hit), egui::Sense::click());
-                ui.painter().circle_filled(rect.center(), dot, color);
-                if chosen {
-                    ui.painter().circle_stroke(
-                        rect.center(),
-                        dot + fs(1.5),
-                        (1.4_f32, ink()),
-                    );
-                }
-                if response.on_hover_text(id).clicked() {
-                    draft.color = id.into();
-                }
-            }
-        });
+        #[cfg(not(target_os = "android"))]
+        {
+            color_swatches(ui, &mut draft.color);
+        }
 
         if !draft.remind_at.is_empty() {
             ui.horizontal(|ui| {
@@ -5242,14 +5584,22 @@ impl App {
         let mut mark_action: Option<Mark> = None;
         let mut kind_action: Option<Kind> = None;
         let mut capture = false;
-        egui::Frame::new()
-            .fill(mantle().linear_multiply(0.6))
-            .stroke(egui::Stroke::new(1.0, surface0().linear_multiply(0.6)))
-            .corner_radius(CornerRadius::same(6))
-            .inner_margin(egui::Margin::symmetric(4, 2))
-            .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().item_spacing.x = fs(2.0);
+        let toolbar_visible =
+            !keyboard && (!cfg!(target_os = "android") || self.toolbar_open);
+        if toolbar_visible {
+            let frame = egui::Frame::new();
+            let frame = if cfg!(target_os = "android") {
+                frame.inner_margin(egui::Margin::symmetric(0, 0))
+            } else {
+                frame
+                    .fill(mantle().linear_multiply(0.6))
+                    .stroke(egui::Stroke::new(1.0, surface0().linear_multiply(0.6)))
+                    .corner_radius(CornerRadius::same(6))
+                    .inner_margin(egui::Margin::symmetric(4, 2))
+            };
+            let toolbar_epoch = self.toolbar_epoch;
+            frame.show(ui, |ui| {
+                let mut tools = |ui: &mut egui::Ui| {
                             if tool_button(ui, Tool::Bold, bold_on, "Negrito (Ctrl+B)") {
                                 mark_action = Some(Mark::Bold);
                             }
@@ -5295,8 +5645,27 @@ impl App {
                             if tool_button(ui, Tool::Bell, self.reminders_open, "Lembrete") {
                                 self.open_reminder(&draft, ui);
                             }
+                };
+                #[cfg(target_os = "android")]
+                egui::ScrollArea::horizontal()
+                    .id_salt(("editor-tools", toolbar_epoch))
+                    .scroll_bar_visibility(
+                        egui::scroll_area::ScrollBarVisibility::AlwaysVisible,
+                    )
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = fs(2.0);
+                            tools(ui);
+                        });
+                    });
+                #[cfg(not(target_os = "android"))]
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = fs(2.0);
+                    tools(ui);
                 });
             });
+        }
         if self.reminders_open {
             self.reminder_popup(ui, &mut draft);
         }
@@ -5355,7 +5724,12 @@ impl App {
             }
         }
 
-        let body_height = ui.available_height().max(fs(120.0));
+        let footer_height = if cfg!(target_os = "android") {
+            fs(52.0)
+        } else {
+            fs(30.0)
+        };
+        let body_height = (ui.available_height() - footer_height).max(fs(120.0));
         let mut image_action: Option<crate::editor::Action> = None;
         egui::Frame::new()
             .fill(mantle().linear_multiply(0.6))
@@ -7084,10 +7458,17 @@ fn configure_ctx(egui_ctx: &egui::Context) {
 
 fn apply_style(ctx: &egui::Context, percent: u16) {
     let factor = percent.clamp(80, 200) as f32 / 100.0;
+    let mobile = cfg!(target_os = "android");
     ctx.all_styles_mut(|style| {
-        style.spacing.item_spacing = egui::vec2(6.0, 6.0) * factor;
-        style.spacing.button_padding = egui::vec2(8.0, 4.0) * factor;
-        style.spacing.interact_size.y = 20.0 * factor;
+        let spacing = if mobile { 10.0 } else { 6.0 };
+        style.spacing.item_spacing = egui::vec2(spacing, if mobile { 9.0 } else { 6.0 }) * factor;
+        style.spacing.button_padding =
+            egui::vec2(if mobile { 14.0 } else { 8.0 }, if mobile { 10.0 } else { 4.0 }) * factor;
+        style.spacing.interact_size = if mobile {
+            egui::vec2(48.0, 48.0) * factor
+        } else {
+            egui::vec2(style.spacing.interact_size.x, 20.0 * factor)
+        };
         style.spacing.scroll = egui::style::ScrollStyle {
             floating: true,
             foreground_color: false,
@@ -7105,14 +7486,27 @@ fn apply_style(ctx: &egui::Context, percent: u16) {
             interact_handle_opacity: 0.8,
             ..Default::default()
         };
+        let text = if mobile { 0.8 } else { 0.0 };
         style.text_styles = [
-            (egui::TextStyle::Small, egui::FontId::proportional(11.5 * factor)),
-            (egui::TextStyle::Body, egui::FontId::proportional(14.0 * factor)),
-            (egui::TextStyle::Button, egui::FontId::proportional(13.5 * factor)),
-            (egui::TextStyle::Heading, egui::FontId::proportional(18.0 * factor)),
+            (
+                egui::TextStyle::Small,
+                egui::FontId::proportional((11.5 + text) * factor),
+            ),
+            (
+                egui::TextStyle::Body,
+                egui::FontId::proportional((14.0 + text) * factor),
+            ),
+            (
+                egui::TextStyle::Button,
+                egui::FontId::proportional((13.5 + text) * factor),
+            ),
+            (
+                egui::TextStyle::Heading,
+                egui::FontId::proportional((18.0 + text) * factor),
+            ),
             (
                 egui::TextStyle::Monospace,
-                egui::FontId::monospace(12.5 * factor),
+                egui::FontId::monospace((12.5 + text) * factor),
             ),
         ]
         .into();
@@ -7205,9 +7599,21 @@ pub fn run_android(android_app: winit::platform::android::activity::AndroidApp) 
         log::error!("HashiMemo: Android sem diretório de dados");
         std::process::exit(1);
     };
+    log::info!("run_android: início");
     crate::settings::set_base_dir(path);
-    let cr = android_app.content_rect();
-    crate::platform::set_content_rect(cr.left, cr.top, cr.right, cr.bottom);
+    crate::platform::set_android_app(&android_app);
+    log::info!("run_android: app registrado");
+    crate::platform::make_window_translucent(&android_app);
+    log::info!("run_android: janela translúcida");
+    if let Some(window) = android_app.native_window() {
+        let before = window.format();
+        let format = ndk::hardware_buffer_format::HardwareBufferFormat::R8G8B8A8_UNORM;
+        match window.set_buffers_geometry(0, 0, Some(format)) {
+            Ok(()) => log::info!("native window: {before:?} -> RGBA8888"),
+            Err(err) => log::warn!("native window RGBA8888 falhou: {err}"),
+        }
+    }
+    log::info!("run_android: entrando no eframe");
     let options = eframe::NativeOptions {
         android_app: Some(android_app),
         renderer: eframe::Renderer::Glow,

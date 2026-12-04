@@ -231,22 +231,83 @@ fn draw_glyph(ui: &egui::Ui, rect: egui::Rect, text: &str, font: FontId, color: 
 
 
 pub fn pill_button(ui: &mut egui::Ui, label: &str, accent: bool) -> bool {
+    let mobile = cfg!(target_os = "android");
+    let size = if mobile && accent {
+        16.5
+    } else if mobile {
+        14.0
+    } else {
+        11.0
+    };
     let text = RichText::new(label)
-        .size(fs(11.0))
-        .color(if accent { mauve() } else { subtext() });
+        .size(fs(size))
+        .font(bold(size))
+        .color(if accent { ink() } else { subtext() });
     let fill = if accent {
-        mauve().linear_multiply(0.18)
+        mauve().linear_multiply(if mobile { 0.38 } else { 0.18 })
     } else {
         surface0().linear_multiply(0.7)
     };
-    ui.add(
-        egui::Button::new(text)
-            .fill(fill)
-            .corner_radius(CornerRadius::same(4))
-            .min_size(egui::vec2(0.0, fs(22.0))),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .clicked()
+    let radius = if mobile && accent {
+        24
+    } else if mobile {
+        10
+    } else {
+        4
+    };
+    let padding = if mobile && accent {
+        egui::vec2(22.0, 12.0)
+    } else if mobile {
+        egui::vec2(14.0, 10.0)
+    } else {
+        egui::vec2(8.0, 4.0)
+    };
+    let button = egui::Button::new(text)
+        .fill(fill)
+        .stroke(egui::Stroke::new(
+            1.0,
+            if accent {
+                mauve().linear_multiply(0.9)
+            } else {
+                egui::Color32::TRANSPARENT
+            },
+        ))
+        .corner_radius(CornerRadius::same(radius))
+        .min_size(egui::vec2(0.0, if mobile { fs(48.0) } else { fs(22.0) }));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = padding;
+        ui.add(button)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    })
+    .inner
+}
+
+/// Botão primário mobile: 48dp de altura, pill, rótulo 17 semibold,
+/// borda de contraste e sombra curta.
+pub fn primary_button(ui: &mut egui::Ui, label: &str) -> bool {
+    let mobile = cfg!(target_os = "android");
+    let size = if mobile { 17.0 } else { 13.0 };
+    let text = RichText::new(label)
+        .size(fs(size))
+        .font(bold(size))
+        .color(ink());
+    let button = egui::Button::new(text)
+        .fill(mauve().linear_multiply(if mobile { 0.38 } else { 0.32 }))
+        .stroke(egui::Stroke::new(1.0, mauve().linear_multiply(0.9)))
+        .corner_radius(CornerRadius::same(if mobile { 26 } else { 10 }))
+        .min_size(egui::vec2(0.0, if mobile { fs(48.0) } else { fs(26.0) }));
+    ui.scope(|ui| {
+        ui.spacing_mut().button_padding = if mobile {
+            egui::vec2(24.0, 14.0)
+        } else {
+            egui::vec2(10.0, 5.0)
+        };
+        ui.add(button)
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    })
+    .inner
 }
 
 pub fn mix(front: Color32, back: Color32, amount: f32) -> Color32 {
@@ -335,7 +396,12 @@ pub fn dialog_button(
 }
 
 pub fn tool_button(ui: &mut egui::Ui, tool: Tool, active: bool, tip: &str) -> bool {
-    let (rect, response) = ui.allocate_exact_size(egui::vec2(fs(24.0), fs(22.0)), egui::Sense::click());
+    let size = if cfg!(target_os = "android") {
+        egui::vec2(fs(48.0), fs(48.0))
+    } else {
+        egui::vec2(fs(24.0), fs(22.0))
+    };
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     let hovered = response.hovered();
     let pressed = response.is_pointer_button_down_on();
     if active || hovered || pressed {
@@ -517,6 +583,10 @@ pub fn apply_visuals(ctx: &egui::Context) {
     visuals.selection.bg_fill = mauve().linear_multiply(0.35);
     visuals.selection.stroke = egui::Stroke::new(1.0, ink());
     visuals.override_text_color = Some(ink());
+    #[cfg(target_os = "android")]
+    {
+        visuals.weak_text_color = Some(if light { overlay() } else { subtext() });
+    }
     ctx.set_visuals(visuals);
 }
 
@@ -546,12 +616,12 @@ pub enum Icon {
 pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: Color32) {
     let c = rect.center();
     let k = if cfg!(target_os = "android") {
-        fs(1.0).max(1.0)
+        2.0
     } else {
         1.0
     };
     let s = 5.5 * k;
-    let stroke = egui::Stroke::new(1.3 * k, color);
+    let stroke = egui::Stroke::new(if cfg!(target_os = "android") { 2.0 } else { 1.3 }, color);
     let line = |a: egui::Pos2, b: egui::Pos2| painter.line_segment([a, b], stroke);
     match icon {
         Icon::Plus => {
@@ -651,20 +721,71 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
             );
         }
         Icon::Pin => {
-            line(c + egui::vec2(-4.0, -5.0), c + egui::vec2(4.0, -5.0));
-            line(c + egui::vec2(4.0, -5.0), c + egui::vec2(3.0, -1.0));
-            line(c + egui::vec2(-4.0, -5.0), c + egui::vec2(-3.0, -1.0));
-            line(c + egui::vec2(-3.0, -1.0), c + egui::vec2(3.0, -1.0));
-            line(c + egui::vec2(0.0, -1.0), c + egui::vec2(0.0, 6.0));
+            let head = egui::Rect::from_center_size(
+                c + egui::vec2(0.0, -4.0 * k),
+                egui::vec2(7.0 * k, 3.0 * k),
+            );
+            painter.rect_stroke(
+                head,
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            line(
+                c + egui::vec2(-3.0 * k, -2.5 * k),
+                c + egui::vec2(-2.0 * k, 1.5 * k),
+            );
+            line(
+                c + egui::vec2(3.0 * k, -2.5 * k),
+                c + egui::vec2(2.0 * k, 1.5 * k),
+            );
+            line(
+                c + egui::vec2(-2.0 * k, 1.5 * k),
+                c + egui::vec2(2.0 * k, 1.5 * k),
+            );
+            line(
+                c + egui::vec2(0.0, 1.5 * k),
+                c + egui::vec2(0.0, 6.0 * k),
+            );
         }
         Icon::Trash => {
-            line(c + egui::vec2(-5.0, -4.0), c + egui::vec2(5.0, -4.0));
-            line(c + egui::vec2(-2.0, -4.0), c + egui::vec2(-2.0, -6.0));
-            line(c + egui::vec2(-2.0, -6.0), c + egui::vec2(2.0, -6.0));
-            line(c + egui::vec2(2.0, -6.0), c + egui::vec2(2.0, -4.0));
-            painter.rect_stroke(egui::Rect::from_center_size(c + egui::vec2(0.0, 1.0), egui::vec2(8.0, 10.0)), CornerRadius::same(2), stroke, egui::StrokeKind::Inside);
-            line(c + egui::vec2(-2.0, -2.0), c + egui::vec2(-2.0, 4.0));
-            line(c + egui::vec2(2.0, -2.0), c + egui::vec2(2.0, 4.0));
+            line(
+                c + egui::vec2(-5.0 * k, -4.0 * k),
+                c + egui::vec2(5.0 * k, -4.0 * k),
+            );
+            line(
+                c + egui::vec2(-2.0 * k, -6.0 * k),
+                c + egui::vec2(2.0 * k, -6.0 * k),
+            );
+            line(
+                c + egui::vec2(-2.0 * k, -6.0 * k),
+                c + egui::vec2(-2.0 * k, -4.0 * k),
+            );
+            line(
+                c + egui::vec2(2.0 * k, -6.0 * k),
+                c + egui::vec2(2.0 * k, -4.0 * k),
+            );
+            painter.rect_stroke(
+                egui::Rect::from_center_size(
+                    c + egui::vec2(0.0, 1.5 * k),
+                    egui::vec2(8.0 * k, 9.0 * k),
+                ),
+                CornerRadius::same(2),
+                stroke,
+                egui::StrokeKind::Middle,
+            );
+            line(
+                c + egui::vec2(-2.0 * k, -2.0 * k),
+                c + egui::vec2(-2.0 * k, 4.0 * k),
+            );
+            line(
+                c + egui::vec2(0.0, -2.0 * k),
+                c + egui::vec2(0.0, 4.0 * k),
+            );
+            line(
+                c + egui::vec2(2.0 * k, -2.0 * k),
+                c + egui::vec2(2.0 * k, 4.0 * k),
+            );
         }
         Icon::Back => {
             line(c + egui::vec2(-5.0, 0.0), c + egui::vec2(5.0, 0.0));
@@ -704,7 +825,7 @@ pub fn paint_icon(painter: &egui::Painter, rect: egui::Rect, icon: Icon, color: 
 
 pub fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> bool {
     let size = if cfg!(target_os = "android") {
-        egui::vec2(fs(34.0), fs(34.0))
+        egui::vec2(fs(48.0), fs(48.0))
     } else {
         egui::vec2(27.0, 24.0)
     };
@@ -726,6 +847,8 @@ pub fn icon_button(ui: &mut egui::Ui, icon: Icon, active: bool, tip: &str) -> bo
             mauve()
         } else if hovered {
             ink()
+        } else if cfg!(target_os = "android") {
+            subtext()
         } else {
             overlay()
         };
@@ -743,7 +866,16 @@ pub fn pill(ui: &mut egui::Ui, label: &str, selected: bool) -> bool {
         FontId::proportional(fs(12.0)),
         if selected { mauve() } else { subtext() },
     );
-    let size = galley.size() + egui::vec2(18.0, 8.0);
+    let mobile = cfg!(target_os = "android");
+    let mut size = galley.size()
+        + if mobile {
+            egui::vec2(24.0, 18.0)
+        } else {
+            egui::vec2(18.0, 8.0)
+        };
+    if mobile {
+        size.y = size.y.max(fs(48.0));
+    }
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
     if ui.is_rect_visible(rect) {
         if selected {
