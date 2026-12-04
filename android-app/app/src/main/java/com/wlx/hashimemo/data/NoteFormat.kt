@@ -2,7 +2,7 @@ package com.wlx.hashimemo.data
 
 object NoteFormat {
     fun parse(raw: String): Note? {
-        val text = raw.replace("\r\n", "\n")
+        val text = raw.removePrefix("\uFEFF").replace("\r\n", "\n")
         if (!text.startsWith("---\n")) return null
         val end = text.indexOf("\n---", 4)
         if (end < 0) return null
@@ -46,7 +46,7 @@ object NoteFormat {
     }
 
     fun copyAsConflict(raw: String, newId: String, suffix: String = " [conflito]"): String? {
-        val text = raw.replace("\r\n", "\n")
+        val text = raw.removePrefix("\uFEFF").replace("\r\n", "\n")
         if (!text.startsWith("---\n")) return null
         val end = text.indexOf("\n---", 4)
         if (end < 0) return null

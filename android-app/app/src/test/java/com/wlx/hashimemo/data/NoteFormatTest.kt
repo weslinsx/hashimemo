@@ -1,6 +1,7 @@
 package com.wlx.hashimemo.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,11 @@ class NoteFormatTest {
     @Test
     fun noteWithoutIdIsIgnored() {
         assertNull(NoteFormat.parse("---\ntitle: solta\n---\ncorpo"))
+    }
+
+    @Test
+    fun parsesLeadingBom() {
+        assertNotNull(NoteFormat.parse("\uFEFF---\nid: bom\n---\ncorpo"))
     }
 
     @Test

@@ -37,6 +37,7 @@ data class ConflictAction(
     val id: String,
     val originalName: String,
     val conflictName: String,
+    val localPath: String,
 )
 
 data class SyncPlan(

@@ -110,7 +110,7 @@ object SyncPlanner {
                         l.hash == r.hash -> Unit
                         else -> {
                             val conflictName = conflictName(l.path, deviceId, stamp)
-                            conflicts += ConflictAction(id, r.name, conflictName)
+                            conflicts += ConflictAction(id, r.name, conflictName, l.path)
                             downloads += r.name
                             uploads += conflictName
                         }

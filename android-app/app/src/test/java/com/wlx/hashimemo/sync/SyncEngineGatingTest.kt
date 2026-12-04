@@ -1,7 +1,9 @@
 package com.wlx.hashimemo.sync
 
+import com.wlx.hashimemo.data.NoteFormat
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -57,6 +59,53 @@ class SyncEngineGatingTest {
         assertEquals(1, fixture.remote.headCalls)
         assertEquals(0, fixture.remote.getCalls)
         assertTrue(result.plan.downloads.isEmpty())
+    }
+
+    @Test
+    fun conflictKeepsLocalBytesInConflictFile() = runBlocking {
+        val dir = tmp.newFolder("notes-conflict-${System.nanoTime()}")
+        val localRaw = note("n1", "CONFLITO-LOCAL")
+        val localBytes = localRaw.toByteArray(Charsets.UTF_8)
+        File(dir, "n.md").writeBytes(localBytes)
+        val baseRaw = note("n1", "base")
+        val entry = SyncEntryEntity(
+            id = "n1",
+            path = "n.md",
+            sha256 = Sha256.hex(localBytes),
+            remoteEtag = "e1",
+            remoteSize = localBytes.size.toLong(),
+            remoteMtime = format(cycleMillis - 60_000),
+            remoteName = "n.md",
+            lastSyncHash = Sha256.hex(baseRaw.toByteArray(Charsets.UTF_8)),
+            deletedAt = null,
+        )
+        val remoteRaw = note("n1", "REMOTE")
+        val remoteEntry = DavEntry(
+            href = "n.md",
+            etag = "e2",
+            size = localBytes.size.toLong() + 1,
+            isDirectory = false,
+            lastModified = format(cycleMillis - 60_000),
+        )
+        val remote = FakeRemote(
+            entries = mutableListOf(remoteEntry),
+            contents = mutableMapOf("n.md" to remoteRaw.toByteArray(Charsets.UTF_8)),
+            failHead = false,
+        )
+        val result = SyncEngine(FakeIndex(listOf(entry)), dir, remote) { cycleMillis }.sync()
+
+        val conflict = result.plan.conflicts.single()
+        val conflictText = File(dir, conflict.conflictName).readText()
+        assertTrue(conflictText.contains("CONFLITO-LOCAL"))
+        assertFalse(conflictText.contains("REMOTE"))
+
+        val original = NoteFormat.parse(File(dir, "n.md").readText())!!
+        assertEquals("REMOTE", original.body)
+
+        val put = remote.puts.single { it.first == conflict.conflictName }
+        val putText = put.second.toString(Charsets.UTF_8)
+        assertTrue(putText.contains("CONFLITO-LOCAL"))
+        assertFalse(putText.contains("REMOTE"))
     }
 
     @Test
@@ -131,8 +180,10 @@ class SyncEngineGatingTest {
         var getCalls = 0
         var putCalls = 0
         var deleteCalls = 0
+        val puts = mutableListOf<Pair<String, ByteArray>>()
 
-        override fun propfind(path: String, depth: Int): List<DavEntry> = entries.toList()
+        override fun propfind(path: String, depth: Int): List<DavEntry> =
+            if (depth == 0) entries.filter { it.href == path } else entries.toList()
 
         override fun head(path: String): DavEntry? {
             headCalls++
@@ -149,6 +200,7 @@ class SyncEngineGatingTest {
 
         override fun put(path: String, bytes: ByteArray): String? {
             putCalls++
+            puts += path to bytes.copyOf()
             return "e-put"
         }
 

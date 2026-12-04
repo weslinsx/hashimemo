@@ -201,6 +201,15 @@ class SyncEngine(
                 val remoteRaw = bytes.toString(Charsets.UTF_8)
                 val remoteId = NoteFormat.parse(remoteRaw)?.id ?: conflict.id
                 val remoteNote = remoteByName[conflict.originalName]
+                val localCandidates = listOfNotNull(
+                    renameMap[conflict.localPath],
+                    conflict.localPath,
+                    conflict.originalName,
+                ).distinct()
+                val localBytes = localCandidates
+                    .map { File(notesDir, it) }
+                    .firstOrNull { it.exists() }
+                    ?.readBytes()
                 writeAtomic(File(notesDir, conflict.originalName), bytes)
                 index.upsert(
                     SyncEntryEntity(
@@ -216,14 +225,7 @@ class SyncEngine(
                     ),
                 )
 
-                val localPath = renameMap.entries.firstOrNull { it.value == conflict.originalName }?.key
-                    ?: conflict.originalName
-                val localFile = File(notesDir, localPath)
-                val localRaw = if (localFile.exists()) {
-                    localFile.readText()
-                } else {
-                    remoteRaw
-                }
+                val localRaw = localBytes?.toString(Charsets.UTF_8) ?: remoteRaw
                 val newId = UUID.randomUUID().toString()
                 val conflictRaw = NoteFormat.copyAsConflict(localRaw, newId) ?: localRaw
                 val conflictBytes = conflictRaw.toByteArray(Charsets.UTF_8)
